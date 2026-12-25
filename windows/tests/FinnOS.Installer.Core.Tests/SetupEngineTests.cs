@@ -97,7 +97,8 @@ public sealed class SetupEngineTests : IDisposable
     public void Finish_keeps_FinnOS_and_returns_the_setup_space()
     {
         Prepare();
-        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\nmessage=Done\n");
+        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\nmessage=Done\nwarning=Check macOS\n");
+        Assert.Equal("Check macOS", engine.GetSituation().Message);
         var finn = pc.Table.Single(p => p.Type == PartitionInfo.LinuxFilesystem);
         long before = pc.Table.Single(p => p.DriveLetter == 'C').Size;
 

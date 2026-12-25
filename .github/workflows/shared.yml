@@ -1,0 +1,24 @@
+name: Setup script
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - shared/**
+      - .github/workflows/shared.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the script
+        run: shellcheck -S warning shared/finnos-setup.sh shared/tests/*.sh
+      - name: Test the parsing and startup entries
+        run: bash shared/tests/handoff.sh
+      - name: Test on a disk image
+        run: sudo bash shared/tests/disk.sh

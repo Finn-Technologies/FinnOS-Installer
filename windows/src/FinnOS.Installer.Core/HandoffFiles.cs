@@ -47,7 +47,7 @@ public static class HandoffFiles
     }
 }
 
-public sealed record HandoffResult(bool Succeeded, string Message)
+public sealed record HandoffResult(bool Succeeded, string Message, string Warning = "")
 {
     public static HandoffResult? Parse(string text)
     {
@@ -57,7 +57,7 @@ public sealed record HandoffResult(bool Succeeded, string Message)
         string message = values.GetValueOrDefault("message", "");
         return values.GetValueOrDefault("status") switch
         {
-            "success" => new(true, message),
+            "success" => new(true, message, values.GetValueOrDefault("warning", "")),
             "failed" => new(false, message),
             _ => null,
         };

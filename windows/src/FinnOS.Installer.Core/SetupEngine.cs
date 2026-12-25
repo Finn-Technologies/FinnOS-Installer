@@ -45,7 +45,7 @@ public sealed class SetupEngine(
         if (File.Exists(source)) File.Copy(source, log, overwrite: true);
         return HandoffResult.Parse(File.ReadAllText(resultPath)) switch
         {
-            { Succeeded: true } => new(SetupStatus.Installed, LogPath: log),
+            { Succeeded: true } done => new(SetupStatus.Installed, done.Warning, log),
             { } failed => new(SetupStatus.Failed, failed.Message, log),
             null => new(unreported, LogPath: log),
         };
