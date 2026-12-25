@@ -106,6 +106,7 @@ public sealed partial class ProgressPage : Page
         }
         Bar.Visibility = Visibility.Collapsed;
         Cancel.Content = "Start again";
+        Cancel.IsEnabled = true;
         Cancel.Visibility = Visibility.Visible;
         Cancel.Click -= OnCancel;
         Cancel.Click += (_, _) => App.Window.Show(typeof(CheckPage));

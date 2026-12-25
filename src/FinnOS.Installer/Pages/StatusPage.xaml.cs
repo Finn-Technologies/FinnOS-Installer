@@ -15,6 +15,13 @@ public sealed partial class StatusPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         situation = (SetupSituation)e.Parameter;
+        ShowSituation();
+    }
+
+    private void ShowSituation()
+    {
+        Undo.Visibility = Visibility.Visible;
+        Undo.Content = "Undo";
         switch (situation.Status)
         {
             case SetupStatus.WaitingForRestart:
@@ -125,6 +132,7 @@ public sealed partial class StatusPage : Page
         catch (Exception error)
         {
             App.Log(error);
+            await RefreshAsync();
             Problem.Title = "That did not work";
             Problem.Message = error.Message;
             Problem.IsOpen = true;
@@ -133,6 +141,22 @@ public sealed partial class StatusPage : Page
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    // A step that failed partway can change what is still possible.
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var current = await Task.Run(App.Engine.GetSituation);
+            if (current.Status == SetupStatus.NotStarted) return;
+            situation = current;
+            ShowSituation();
+        }
+        catch (Exception error)
+        {
+            App.Log(error);
         }
     }
 

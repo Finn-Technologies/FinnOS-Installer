@@ -41,6 +41,8 @@ bash tests/handoff.sh
 dotnet publish src/FinnOS.Installer -c Release -o artifacts/app
 ```
 
+The tests for the protected setup folder need an administrator terminal and are skipped without one.
+
 Run `artifacts/app/FinnOS Installer.exe`. It changes partitions, so try it in a virtual machine first.
 
 | Path | Role |
