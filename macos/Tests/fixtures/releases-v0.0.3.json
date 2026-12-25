@@ -1,0 +1,60 @@
+[
+ {
+  "tag_name": "v0.0.3",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "finnos-0.0.3-aarch64.img.zst",
+    "size": 1204390699
+   },
+   {
+    "name": "finnos-0.0.3-x86_64.img.zst",
+    "size": 1656820915
+   },
+   {
+    "name": "finnos-runtime-0.0.3-aarch64.pkg.tar.zst",
+    "size": 9540034
+   },
+   {
+    "name": "finnos-v0.0.3-aarch64.iso",
+    "size": 1739599872
+   },
+   {
+    "name": "finnos-v0.0.3-aarch64.iso.sha256",
+    "size": 92
+   },
+   {
+    "name": "finnos-v0.0.3-x86_64.iso",
+    "size": 2121531392
+   },
+   {
+    "name": "finnos-v0.0.3-x86_64.iso.sha256",
+    "size": 91
+   },
+   {
+    "name": "manifest-aarch64.json",
+    "size": 851
+   },
+   {
+    "name": "manifest-x86_64.json",
+    "size": 849
+   }
+  ]
+ },
+ {
+  "tag_name": "ota-stable",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "latest-aarch64.json",
+    "size": 851
+   },
+   {
+    "name": "latest-x86_64.json",
+    "size": 849
+   }
+  ]
+ }
+]
