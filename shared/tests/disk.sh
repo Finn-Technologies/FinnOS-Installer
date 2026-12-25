@@ -13,9 +13,17 @@ clean_up() {
     rm -rf --one-file-system "$TEMP"
 }
 trap clean_up EXIT
-die() { echo "FAILED $1: $2"; cat "$TEMP/work/install.log"; exit 1; }
+die() { echo "FAILED $1: $2"; cat "$TEMP/work/install.log" 2>/dev/null; exit 1; }
 
-settle() { udevadm settle 2>/dev/null || true; }
+# Partition devices appear a moment after the disk does.
+settle() {
+    local number
+    udevadm settle 2>/dev/null
+    for number in $(sgdisk -p "$LOOP" | awk '$1 ~ /^[0-9]+$/ { print $1 }'); do
+        for _ in {1..50}; do [ -b "${LOOP}p$number" ] && break; sleep 0.1; done
+        [ -b "${LOOP}p$number" ] || die disk "${LOOP}p$number did not appear"
+    done
+}
 guid() { sgdisk -i "$1" "$LOOP" | sed -n 's/^Partition unique GUID: //p'; }
 
 EFI="$TEMP/mnt/EFI"
@@ -37,8 +45,9 @@ make_disk() {
     mkfs.ext4 -q "${LOOP}p6"
     mkfs.ext4 -q "${LOOP}p9"
     dd if=/dev/urandom of="$LOOP" bs=440 count=1 conv=notrunc status=none
+    settle
 
-    mount "${LOOP}p1" "$TEMP/mnt"
+    mount "${LOOP}p1" "$TEMP/mnt" || die disk "the boot partition could not be mounted"
     mkdir -p "$EFI/Microsoft/Boot" "$EFI/Boot" "$EFI/fedora" "$EFI/arch" "$EFI/vendor" "$TEMP/mnt/loader"
     printf 'windows b\0o\0o\0t\0m\0g\0' | tee "$EFI/Microsoft/Boot/bootmgfw.efi" >"$EFI/Boot/bootx64.efi"
     echo shim >"$EFI/fedora/shimx64.efi"
@@ -47,7 +56,7 @@ make_disk() {
     echo tool >"$EFI/vendor/update.efi"
     echo kernel >"$TEMP/mnt/vmlinuz"
     umount "$TEMP/mnt"
-    mount "${LOOP}p7" "$TEMP/mnt"
+    mount "${LOOP}p7" "$TEMP/mnt" || die disk "the setup partition could not be mounted"
     mkdir "$TEMP/mnt/finnos-setup"
     umount "$TEMP/mnt"
     settle
@@ -98,7 +107,7 @@ END
 # Everything setup must not change, in one checksum list.
 fingerprint() {
     sync
-    for part in p2 p3 p4 p5 p6 p9; do sha256sum "$LOOP$part"; done
+    for part in p2 p3 p4 p5 p6 p9; do [ ! -b "$LOOP$part" ] || sha256sum "$LOOP$part"; done
     head -c 440 "$LOOP" | sha256sum
     sgdisk -p "$LOOP"
     mount -o ro "${LOOP}p1" "$TEMP/mnt"
@@ -138,13 +147,14 @@ done
 make_disk
 before="$(fingerprint)"
 if run_setup stop; then die stop "a failed installer was not noticed"; fi
-[ "$(result | head -1)" = status=failed ] || die stop "$(result)"
+[ "$(result)" = $'status=failed
+message=The FinnOS installer stopped before it finished.' ] || die stop "$(result)"
 [ "$(fingerprint)" = "$before" ] || die stop "another system changed: $(diff <(echo "$before") <(fingerprint))"
 [ "$(cat "$EFIVARS/order")" = 0000,0001,0002 ] || die stop "startup order $(cat "$EFIVARS/order")"
 echo "Puts everything back when the installer stops"
 
 # Each of these has to stop setup before it writes anything.
-refuses() { # <what> <command that changes the disk or plan>
+refuses() { # <what> <command that changes the disk or plan> <words in the message>
     make_disk
     eval "$2" >/dev/null
     settle
@@ -152,14 +162,15 @@ refuses() { # <what> <command that changes the disk or plan>
     before="$(fingerprint; sha256sum "${LOOP}p8")"
     if run_setup all; then die "$1" "setup went ahead"; fi
     [ "$(fingerprint; sha256sum "${LOOP}p8")" = "$before" ] || die "$1" "something was written"
+    result | grep -q "^message=.*$3" || die "$1" "$(result)"
     echo "Refuses $1: $(result | sed -n 's/^message=//p')"
 }
 on_esp() { mount "${LOOP}p1" "$TEMP/mnt" && (cd "$TEMP/mnt/EFI" && "$@"); umount "$TEMP/mnt"; }
 
-refuses "a partition that is not empty" 'mkfs.ext4 -q "${LOOP}p8"'
-refuses "a partition of another type" 'sgdisk -t8:0700 "$LOOP" && partprobe "$LOOP"'
-refuses "a changed layout" 'sgdisk -d2 "$LOOP" && partprobe "$LOOP"'
-refuses "an earlier FinnOS" 'on_esp mkdir FinnOS'
-refuses "a boot partition without startup files" 'on_esp find . -iname "*.efi" -delete'
-refuses "an empty startup order" ': >"$EFIVARS/order"'
+refuses "a partition that is not empty" 'mkfs.ext4 -q "${LOOP}p8"' "is not empty"
+refuses "a partition of another type" 'sgdisk -t8:0700 "$LOOP" && partprobe "$LOOP"' "expected type"
+refuses "a changed layout" 'sgdisk -d2 "$LOOP" && partprobe "$LOOP"' "disk changed"
+refuses "an earlier FinnOS" 'on_esp mkdir FinnOS' "already exist"
+refuses "a boot partition without startup files" 'on_esp find . -iname "*.efi" -delete' "no startup files"
+refuses "an empty startup order" ': >"$EFIVARS/order"' "startup order"
 echo "Disk checks passed"

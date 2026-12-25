@@ -144,3 +144,5 @@ This applies once the app has finished preparing. Before that, the state is alwa
 **Finish**, after a success: delete the download, remove the `FinnOS Setup` entry, delete the setup partition, then grow the chosen partition into the space next to it.
 
 **Undo**, after anything else: remove the `FinnOS Setup` entry and `EFI/FinnOS`, delete the FinnOS and setup partitions, then return the space. Before deleting a partition, check that its GUID, type, position and size are the ones the app created. If one differs, delete nothing. If setup left no result but `EFI/FinnOS` exists, ask the user first, because FinnOS may work.
+
+On its first start, FinnOS 0.0.3 grows its own partition if that is the last one on the disk and more than 64 MiB after it is free. Its size then no longer matches what the app created, so Undo refuses. To keep the size the user chose, do not leave free space behind the FinnOS partition at the end of the disk.

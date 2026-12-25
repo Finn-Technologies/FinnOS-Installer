@@ -120,7 +120,7 @@ protect_partitions() {
     keep=" $ESP $ROOT $setup ${BIOS_PARTS[*]} "
     while read -r part; do
         case "$keep" in *" $part "*) continue ;; esac
-        blockdev --setro "$part" || fail "$part could not be protected. Nothing was written."
+        blockdev --setro "$part" || fail "$part could not be protected."
         log "read-only: $part"
     done < <(lsblk -nrpo TYPE,PATH | awk '$1 == "part" { print $2 }' | sort -u)
 }
@@ -206,6 +206,8 @@ restore_bios_boot() {
         dd if="$BIOS_COPY/$(basename "$part")" of="$part" bs=1M conv=notrunc,fsync status=none &&
             cmp -s "$BIOS_COPY/$(basename "$part")" "$part" || rc=1
     done
+    # Writing to the disk makes udev read it again. Its partitions can be gone until then.
+    udevadm settle --timeout=30 >>"$LOG" 2>&1
     return "$rc"
 }
 
@@ -530,7 +532,7 @@ run_installer() {
                    --firmware uefi --offline-only --yes)
     log "running: $INSTALLER ${args[*]}"
     "$INSTALLER" "${args[@]}" 2>&1 | while IFS= read -r line; do
-        # The log is kept in Windows, where a FinnOS password does not belong.
+        # The log is kept for the installer app, where a FinnOS password does not belong.
         [[ "$line" =~ ^[[:space:]]*user[[:space:]].*password ]] && line="    user  finn   password  (removed)"
         log "$line"
         case "$line" in
@@ -565,6 +567,8 @@ main() {
     protect_partitions
     run_installer || fail "The FinnOS installer stopped before it finished."
     restore_bios_boot || fail "The BIOS boot code could not be restored."
+    # Reading the disk again also made its partitions writable.
+    protect_partitions
     show_boot_menu || fail "The boot menu could not be set up."
     restore_boot_files || fail "The boot files of the other systems could not be verified."
     [ "$(recorded_layout)" = "$(current_layout)" ] || fail "The partition table changed unexpectedly."
