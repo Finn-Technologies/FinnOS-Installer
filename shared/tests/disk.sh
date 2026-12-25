@@ -24,9 +24,10 @@ make_disk() {
     [ -z "$LOOP" ] || losetup -d "$LOOP"
     rm -rf --one-file-system "${TEMP:?}"/*
     mkdir -p "$TEMP/mnt" "$TEMP/vars" "$TEMP/tool" "$TEMP/bin"
-    truncate -s 700M "$TEMP/disk.img"
+    truncate -s 800M "$TEMP/disk.img"
     sgdisk -n1:0:+64M -t1:ef00 -n2:0:+16M -t2:0c01 -n3:0:+100M -t3:0700 -n4:0:+1M -t4:ef02 \
-        -n5:0:+100M -t5:8300 -n6:0:+100M -t6:8300 -n7:0:+64M -t7:0700 -n8:0:+200M -t8:8300 "$TEMP/disk.img" >/dev/null
+        -n5:0:+100M -t5:8300 -n6:0:+100M -t6:8300 -n7:0:+64M -t7:0700 -n8:0:+200M -t8:8300 \
+        -n9:0:+50M -t9:8300 "$TEMP/disk.img" >/dev/null
     LOOP="$(losetup -fP --show "$TEMP/disk.img")"
     settle
     mkfs.vfat -F32 "${LOOP}p1" >/dev/null 2>&1
@@ -34,6 +35,7 @@ make_disk() {
     for part in p2 p3 p4; do dd if=/dev/urandom of="$LOOP$part" bs=1M count=1 status=none; done
     mkfs.ext4 -q "${LOOP}p5"
     mkfs.ext4 -q "${LOOP}p6"
+    mkfs.ext4 -q "${LOOP}p9"
     dd if=/dev/urandom of="$LOOP" bs=440 count=1 conv=notrunc status=none
 
     mount "${LOOP}p1" "$TEMP/mnt"
@@ -41,7 +43,7 @@ make_disk() {
     printf 'windows b\0o\0o\0t\0m\0g\0' | tee "$EFI/Microsoft/Boot/bootmgfw.efi" >"$EFI/Boot/bootx64.efi"
     echo shim >"$EFI/fedora/shimx64.efi"
     echo "search --fs-uuid $(blkid -p -s UUID -o value "${LOOP}p5")" >"$EFI/fedora/grub.cfg"
-    echo grub >"$EFI/arch/grubx64.efi"
+    printf 'grub\0(,gpt6)/boot/grub\0' >"$EFI/arch/grubx64.efi"
     echo tool >"$EFI/vendor/update.efi"
     echo kernel >"$TEMP/mnt/vmlinuz"
     umount "$TEMP/mnt"
@@ -76,7 +78,7 @@ END
 #!/bin/bash
 case "\$2" in
     os-prober) printf '%s\n' "${LOOP}p1@/EFI/Microsoft/Boot/bootmgfw.efi:Windows Boot Manager:Windows:efi" \
-        "${LOOP}p5:Fedora Linux:Fedora:linux" "${LOOP}p6:Old Linux:Old:linux" ;;
+        "${LOOP}p5:Fedora Linux:Fedora:linux" "${LOOP}p6:Arch Linux:Arch:linux" "${LOOP}p9:Old Linux:Old:linux" ;;
     linux-boot-prober) echo "\$3:\$3::/boot/vmlinuz:/boot/initrd:ro" ;;
     grub-mkconfig)
         echo 'menuentry "Windows Boot Manager" {'
@@ -96,7 +98,7 @@ END
 # Everything setup must not change, in one checksum list.
 fingerprint() {
     sync
-    for part in p2 p3 p4 p5 p6; do sha256sum "$LOOP$part"; done
+    for part in p2 p3 p4 p5 p6 p9; do sha256sum "$LOOP$part"; done
     head -c 440 "$LOOP" | sha256sum
     sgdisk -p "$LOOP"
     mount -o ro "${LOOP}p1" "$TEMP/mnt"
@@ -128,7 +130,7 @@ for damage in none all; do
     skip="$(sed -n 's/^GRUB_OS_PROBER_SKIP_LIST=//p' "$TEMP/mnt/etc/default/grub")"
     umount "$TEMP/mnt"
     [ "$menu" = "Windows Boot Manager,Fedora,arch" ] || die "$damage" "boot menu $menu"
-    expected="\"$(blkid -p -s UUID -o value "${LOOP}p1")@/EFI/Microsoft/Boot/bootmgfw.efi $(blkid -p -s UUID -o value "${LOOP}p5") \""
+    expected="\"$(blkid -p -s UUID -o value "${LOOP}p1")@/EFI/Microsoft/Boot/bootmgfw.efi $(blkid -p -s UUID -o value "${LOOP}p5") $(blkid -p -s UUID -o value "${LOOP}p6") \""
     [ "$skip" = "$expected" ] || die "$damage" "os-prober leaves out $skip instead of $expected"
     echo "Installs next to other systems, damage: $damage"
 done

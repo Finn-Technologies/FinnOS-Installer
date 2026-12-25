@@ -324,10 +324,19 @@ add_system() { # <title> <device> <mount point> <partition GUID> <loader path>
     SYSTEMS+=("$title"$'\t'"$uuid"$'\t'"$5"$'\t'"$4")
     log "found $title: $2 $5"
     # These identify the systems this loader starts, so os-prober does not add them again.
+    # GRUB names a partition on its own disk by number instead, as (,gpt5).
+    local number part disk
     local -a places=("$3$(dirname "$5")")
     case "${5,,}" in *systemd-boot*|*/boot/bootx64.efi) places+=("$3/loader" "$3/EFI/Linux") ;; esac
     grep -rhoaiE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' "${places[@]}" 2>/dev/null |
         tr '[:upper:]' '[:lower:]' | sort -u >>"$KNOWN_UUIDS"
+    disk="$(lsblk -dnro PKNAME "$2")"
+    for number in $(grep -rhoaE '\(,gpt[0-9]+\)' "${places[0]}" 2>/dev/null | tr -cd '0-9\n' | sort -u); do
+        for part in "/sys/class/block/$disk/$disk"*/partition; do
+            [ "$(cat "$part" 2>/dev/null)" != "$number" ] ||
+                lsblk -dnro PARTUUID "/dev/$(basename "$(dirname "$part")")" >>"$KNOWN_UUIDS"
+        done
+    done
 }
 
 warn() { WARNING="${WARNING:+$WARNING }$1"; }
@@ -424,8 +433,11 @@ is_known() { # <device>...
 # Linux systems without their own entry stay in, so none is lost.
 skip_list() { # <FinnOS root>
     local line device kind
-    local -a boot
-    while IFS= read -r line; do
+    local -a boot found
+    # os-prober has to end first. It cannot run twice at the same time.
+    mapfile -t found < <(arch-chroot "$1" os-prober 2>>"$LOG")
+    wait $!
+    for line in "${found[@]}"; do
         log "os-prober: $line"
         device="${line%%:*}"
         kind="$(cut -d: -f4 <<<"$line")"
@@ -436,7 +448,7 @@ skip_list() { # <FinnOS root>
                 if is_known "$device" "${boot[@]}"; then printf '%s ' "$(blkid -p -s UUID -o value "$device")"; fi ;;
             chain) printf '%s ' "$(blkid -p -s UUID -o value "$device")" ;;
         esac
-    done < <(arch-chroot "$1" os-prober 2>>"$LOG")
+    done
 }
 
 # FinnOS hides its boot menu for one second. With several systems it has to be seen.
@@ -535,7 +547,11 @@ run_installer() {
 main() {
     mkdir -p "$WORK"
     : >"$LOG"
-    [ "${FINNOS_SCREEN:-}" ] || chvt 1 2>/dev/null
+    if [ -z "${FINNOS_SCREEN:-}" ]; then
+        chvt 1 2>/dev/null
+        # systemd would write its own status messages over ours.
+        kill -s RTMIN+21 1 2>/dev/null
+    fi
     printf '\033[2J\033[H' >"$SCREEN" 2>/dev/null
     screen ""
     screen "  Installing FinnOS next to your other systems"

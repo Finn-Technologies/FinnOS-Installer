@@ -25,6 +25,8 @@ finnos-setup/finnos-setup.sh           the shared script, with LF line endings
 finnos-setup/plan.conf
 ```
 
+In the FinnOS 0.0.3 image the first file is named `EFI/BOOT/BOOTx64.EFI`. That matters on systems where file names are case-sensitive.
+
 The image is the pinned FinnOS release. Check its SHA-256 before the disk changes, and check each copied file against its source.
 
 `loader.conf`:
