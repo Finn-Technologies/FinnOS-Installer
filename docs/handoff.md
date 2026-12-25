@@ -1,6 +1,6 @@
 # Setup hand-off
 
-An installer app prepares the disk, then starts the FinnOS live system once. There, [`shared/finnos-setup.sh`](../shared/finnos-setup.sh) installs FinnOS and leaves a result for the app. This page is the contract between the two. It covers PCs that start with UEFI and FinnOS 0.0.3 for x86_64.
+An installer app prepares the disk, then starts the FinnOS live system once. There, [`shared/finnos-setup.sh`](../shared/finnos-setup.sh) installs FinnOS and leaves a result for the app. This page is the contract between the two. It covers PCs that start with UEFI and FinnOS 0.0.3 for x86_64. The Mac app does not use it: Apple silicon has its own [way to start another system](../macos/README.md#how-it-works).
 
 ## What the app prepares
 

@@ -1,12 +1,13 @@
 # Design
 
-The three apps are one product. They share the pages, order, wording and layout below, taken from the Windows app. Each is built from its own system's controls, icons, fonts, spacing and light and dark styles, so it feels like it came with the system.
+The three apps are one product. They share the pages, order, wording and layout below, taken from the Windows app. [Differences on macOS](#differences-on-macos) lists where Apple silicon needs something else. Each is built from its own system's controls, icons, fonts, spacing and light and dark styles, so it feels like it came with the system.
 
 | Part | Windows | macOS | Linux |
 | :--- | :--- | :--- | :--- |
 | Toolkit | WinUI 3 | SwiftUI | GTK, or Qt on Qt desktops. GTK is the default. |
 | Icons | Segoe Fluent Icons | SF Symbols | The desktop's icon theme |
 | Rows | `SettingsCard` | Grouped `Form` | Native list rows |
+| Disk bar | Three proportional parts | Swift Charts bar | Native drawing |
 
 Do not copy colors, radii or fonts from Windows. Copy what each page says and where things are.
 
@@ -23,7 +24,7 @@ Text in this file is exact. `{System}` is the system whose space is used, for ex
 
 - 860 × 680 by default, at least 560 × 480. The title is **FinnOS Installer**.
 - Content scrolls. The footer with the buttons does not. The main button is on the right with the accent color, and a second one is to its left.
-- Content is at most 1000 wide with 36 on both sides.
+- On Windows, content is at most 1000 wide with 36 on both sides.
 - Choose space and Review have a back button in the title bar. The choice is kept when going back.
 - The window cannot close while the disk changes. Closing during the download cancels it.
 
@@ -78,7 +79,7 @@ The bar is 64 high and shows how the disk will look, in proportion, with a gap o
 
 A part is never narrower than 8, and hides its text below a width of 100. The bar has one accessible name with all three sizes. Moving the slider updates it at once.
 
-If the disk holds other systems, show each as its own neutral part with its name, in disk order. The Windows app counts them in the third part today.
+If the disk holds other systems, show each as its own neutral part with its name, in disk order. The Mac app does this. The Windows app counts them in the third part today.
 
 ### Limits
 
@@ -137,6 +138,19 @@ A large icon, a title, a line of text, and the buttons.
 - Remove FinnOS asks first: **Remove FinnOS?** FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. {System} stays as it is. Buttons: Remove and Cancel, with Cancel as the default.
 
 [handoff.md](handoff.md#result) says how the app picks the state after a restart.
+
+## Differences on macOS
+
+These follow from Apple silicon or from macOS conventions. Do not copy them to the other apps.
+
+- **PC** becomes **Mac**. Buttons use title case, such as Check Again, and an ellipsis if a question follows.
+- Check has its own rows: Processor, FinnOS release, Mac model, Memory, macOS version, Command Line Tools, FileVault, Power, macOS drive and Disk layout. If no release has files for Apple silicon, the summary is **FinnOS cannot be installed on a Mac yet** and Next stays off.
+- Choose space lists the other systems on the drive below Size. FinnOS gets at least 30 GB. No space is borrowed, because there is no setup partition.
+- Review explains startup with the power button, startup security and the other systems, and warns that **FinnOS on a Mac is new**.
+- Progress asks for an administrator password before the disk changes, and copies FinnOS itself instead of setup files. A failure offers **Try Again** and **Back to Start**.
+- Restart to install FinnOS shows the steps for macOS Recovery, which only the owner can do. The main button is **Shut Down…**.
+- macOS cannot see how Recovery ended, so the app asks the user to keep or remove FinnOS. An installed FinnOS can still be removed.
+- Safety rules 9 and 10 below are for PCs. On a Mac, macOS stays the startup disk until the owner finishes the steps in Recovery.
 
 ## Safety rules
 
