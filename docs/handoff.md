@@ -68,6 +68,12 @@ partition=...
 - The list includes `esp`, `root` and `setup`, which are three different partitions.
 - Raise `version` when the meaning of a key changes. Each app ships its own copy of the script, so the two always match.
 
+### Partition numbers
+
+Windows renumbers all partitions by position when one is added or removed. Many GRUB loaders, such as Debian's and Arch's, find their system by number and stop at a GRUB prompt after that. The Windows app refuses such a disk when the number would change. It can only read the EFI system partition, so it does not see a Linux system that names `/dev/sda5` in its own files.
+
+An app on another system must keep the number of every existing partition. Give new partitions unused numbers and never sort the table.
+
 ## Starting setup
 
 1. Add a firmware entry named exactly `FinnOS Setup` for `\EFI\BOOT\BOOTX64.EFI` on the setup partition. Do not add it to `BootOrder`.
@@ -85,7 +91,7 @@ On Linux, `efibootmgr --create` also adds the entry to `BootOrder`. Use `--creat
 2. Backs up all firmware entries and `BootOrder`, every file on the EFI system partition, and any BIOS boot code on the disk.
 3. Makes every other partition on every disk read-only until the restart.
 4. Formats `root`, installs FinnOS into it, and adds `EFI/FinnOS` to the EFI system partition.
-5. Builds the boot menu. See below.
+5. Builds the boot menu. See below. The FinnOS loader finds its system by file system UUID, so it still starts when partition numbers change.
 6. Compares the backups. It restores what changed and stops if that fails.
 7. Puts the new FinnOS entry first in `BootOrder`. The other entries keep their numbers, contents and order.
 8. Writes the result and restarts.

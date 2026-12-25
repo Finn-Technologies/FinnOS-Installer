@@ -36,6 +36,23 @@ public sealed class SetupEngineTests : IDisposable
         Assert.Equal(SetupStatus.WaitingForRestart, engine.GetSituation().Status);
     }
 
+    [Theory]
+    [InlineData("grubx64.efi", "\0(,gpt4)/boot/grub\0", false)]
+    [InlineData("grubx64.efi", "\0(,gpt2)/boot/grub\0", true)]
+    [InlineData("grubx64.efi", "\0(hd0,gpt4)\0", true)]
+    [InlineData("grub.cfg", "configfile (hd0,gpt4)/boot/grub/grub.cfg", false)]
+    [InlineData("grub.cfg", "search.fs_uuid 1234 root hd0,gpt4", true)]
+    public void Refuses_loaders_that_the_new_partition_numbers_would_break(string file, string content, bool ready)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(pc.EfiFolder, "EFI", "debian")).FullName;
+        File.WriteAllText(Path.Combine(folder, file), content);
+
+        Assert.Equal(ready, engine.Preflight.Run().CanInstall);
+        if (ready) return;
+        Assert.Throws<SetupException>(Prepare);
+        Assert.Equal(original, pc.Table);
+    }
+
     [Fact]
     public void The_plan_lists_every_partition()
     {

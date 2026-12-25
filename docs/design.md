@@ -156,7 +156,7 @@ These follow from Apple silicon or from macOS conventions. Do not copy them to t
 
 1. Change only what the user chose: shrink one partition, or use free space they picked. Never format, delete or resize another partition.
 2. Refuse a layout the app does not fully understand. Do not guess.
-3. Identify disks and partitions by GUID, never by number or device name.
+3. Identify disks and partitions by GUID, never by number or device name. Keep the numbers other systems start by, or refuse the disk.
 4. Verify the whole download before the first disk change. Check the PC again right before it too.
 5. Save what is needed to undo before each disk change, and flush it to the disk.
 6. Read the partition table back after the changes and compare it with the plan. All other partitions must have the same GUID, type, position and size.

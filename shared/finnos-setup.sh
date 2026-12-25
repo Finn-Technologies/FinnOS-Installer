@@ -453,6 +453,18 @@ skip_list() { # <FinnOS root>
     done
 }
 
+# grub-install stores the partition number. That changes when the setup partition is
+# removed in Windows, so the loader has to look for the file system instead.
+find_finnos_by_uuid() { # <FinnOS root>
+    local uuid loader="$1/boot/efi/EFI/FinnOS/grubx64.efi"
+    uuid="$(blkid -p -s UUID -o value "$ROOT")"
+    [ -n "$uuid" ] || return 1
+    printf 'search.fs_uuid %s root\nset prefix=($root)/boot/grub\n' "$uuid" >"$1/boot/grub/finnos-loader.cfg" &&
+        arch-chroot "$1" grub-mkimage -O x86_64-efi -c /boot/grub/finnos-loader.cfg -p /boot/grub \
+            -o /boot/efi/EFI/FinnOS/grubx64.efi part_gpt ext2 fat search_fs_uuid >>"$LOG" 2>&1 &&
+        grep -qaF "search.fs_uuid $uuid root" "$loader" && ! grep -qaE '\(,gpt[0-9]+\)' "$loader"
+}
+
 # FinnOS hides its boot menu for one second. With several systems it has to be seen.
 show_boot_menu() {
     local mnt="$WORK/root" rc=0 skip entry
@@ -467,7 +479,7 @@ show_boot_menu() {
         custom_menu >"$mnt/etc/grub.d/41_finnos_systems" &&
         chmod 755 "$mnt/etc/grub.d/41_finnos_systems" &&
         arch-chroot "$mnt" grub-mkconfig -o /boot/grub/grub.cfg >>"$LOG" 2>&1 &&
-        [ -s "$mnt/boot/efi/EFI/FinnOS/grubx64.efi" ] || rc=1
+        find_finnos_by_uuid "$mnt" || rc=1
     [ "$HAS_WINDOWS" = 0 ] || grep -q 'menuentry "Windows Boot Manager" ' "$mnt/boot/grub/grub.cfg" || rc=1
     for entry in "${SYSTEMS[@]%%$'\t'*}"; do
         grep -qF "menuentry \"$entry\" " "$mnt/boot/grub/grub.cfg" || rc=1

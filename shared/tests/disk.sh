@@ -89,6 +89,7 @@ case "\$2" in
     os-prober) printf '%s\n' "${LOOP}p1@/EFI/Microsoft/Boot/bootmgfw.efi:Windows Boot Manager:Windows:efi" \
         "${LOOP}p5:Fedora Linux:Fedora:linux" "${LOOP}p6:Arch Linux:Arch:linux" "${LOOP}p9:Old Linux:Old:linux" ;;
     linux-boot-prober) echo "\$3:\$3::/boot/vmlinuz:/boot/initrd:ro" ;;
+    grub-mkimage) cat "\$1\$6" >"\$1\${10}" ;;
     grub-mkconfig)
         echo 'menuentry "Windows Boot Manager" {'
         bash "\$1/etc/grub.d/41_finnos_systems" ;;
@@ -127,6 +128,15 @@ result() {
     umount "$TEMP/mnt"
 }
 
+on_esp() {
+    local rc
+    mount "${LOOP}p1" "$TEMP/mnt" || return 1
+    (cd "$TEMP/mnt/EFI" && "$@")
+    rc=$?
+    umount "$TEMP/mnt"
+    return "$rc"
+}
+
 for damage in none all; do
     make_disk
     before="$(fingerprint)"
@@ -138,6 +148,8 @@ for damage in none all; do
     menu="$(sed -n 's/^menuentry "\(.*\)" {/\1/p' "$TEMP/mnt/boot/grub/grub.cfg" | paste -sd,)"
     skip="$(sed -n 's/^GRUB_OS_PROBER_SKIP_LIST=//p' "$TEMP/mnt/etc/default/grub")"
     umount "$TEMP/mnt"
+    on_esp grep -qF "search.fs_uuid $(blkid -p -s UUID -o value "${LOOP}p8") root" FinnOS/grubx64.efi ||
+        die "$damage" "the loader does not find FinnOS by its file system"
     [ "$menu" = "Windows Boot Manager,Fedora,arch" ] || die "$damage" "boot menu $menu"
     expected="\"$(blkid -p -s UUID -o value "${LOOP}p1")@/EFI/Microsoft/Boot/bootmgfw.efi $(blkid -p -s UUID -o value "${LOOP}p5") $(blkid -p -s UUID -o value "${LOOP}p6") \""
     [ "$skip" = "$expected" ] || die "$damage" "os-prober leaves out $skip instead of $expected"
@@ -165,7 +177,6 @@ refuses() { # <what> <command that changes the disk or plan> <words in the messa
     result | grep -q "^message=.*$3" || die "$1" "$(result)"
     echo "Refuses $1: $(result | sed -n 's/^message=//p')"
 }
-on_esp() { mount "${LOOP}p1" "$TEMP/mnt" && (cd "$TEMP/mnt/EFI" && "$@"); umount "$TEMP/mnt"; }
 
 refuses "a partition that is not empty" 'mkfs.ext4 -q "${LOOP}p8"' "is not empty"
 refuses "a partition of another type" 'sgdisk -t8:0700 "$LOOP" && partprobe "$LOOP"' "expected type"
