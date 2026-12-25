@@ -1,0 +1,51 @@
+<Page
+    x:Class="FinnOS.Installer.Pages.ReviewPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Padding="40,8,40,28" RowSpacing="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="4">
+            <TextBlock Text="Review the changes" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock Text="You can undo everything until FinnOS is installed." Style="{StaticResource SecondaryTextStyle}" />
+        </StackPanel>
+        <ScrollViewer Grid.Row="1">
+            <StackPanel Spacing="16">
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid RowSpacing="14" ColumnSpacing="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Windows" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="WindowsText" Grid.Column="1" TextWrapping="Wrap" />
+                        <TextBlock Grid.Row="1" Text="FinnOS" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="FinnText" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" />
+                        <TextBlock Grid.Row="2" Text="Startup" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" TextWrapping="Wrap"
+                                   Text="A menu lets you choose FinnOS or Windows each time the PC starts. FinnOS starts after 10 seconds." />
+                        <TextBlock Grid.Row="3" Text="Fast Startup" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" TextWrapping="Wrap"
+                                   Text="Turned off in Windows, so both systems can safely share the disk." />
+                    </Grid>
+                </Border>
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Back up your files first"
+                         Message="Setup keeps Windows and your files, but a power cut or a failing drive during a disk change can still cause data loss." />
+                <CheckBox x:Name="Agreed" Content="My important files are backed up" Checked="OnAgreedChanged" Unchecked="OnAgreedChanged" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Back" Style="{StaticResource WideButtonStyle}" Click="OnBack" />
+            <Button x:Name="Start" Content="Prepare FinnOS" Style="{StaticResource WideAccentButtonStyle}" Click="OnStart" IsEnabled="False" />
+        </StackPanel>
+    </Grid>
+</Page>
