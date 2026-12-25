@@ -9,7 +9,7 @@ public interface ISystemInfo
 {
     bool IsX64 { get; }
     long InstalledMemory { get; }
-    bool IsOnBattery { get; }
+    bool IsPluggedIn { get; }
     bool IsWindowsEncrypted { get; }
     bool NeedsDiskCheck { get; }
     bool FastStartup { get; set; }
@@ -22,9 +22,22 @@ public sealed partial class SystemInfo : ISystemInfo
 
     public bool IsX64 => RuntimeInformation.OSArchitecture == Architecture.X64;
 
-    public long InstalledMemory => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+    public long InstalledMemory
+    {
+        get
+        {
+            var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+            if (!GlobalMemoryStatusEx(ref status))
+                throw new SetupException("Windows could not report how much memory this PC has.");
+            return (long)status.TotalPhysical;
+        }
+    }
 
-    public bool IsOnBattery => GetSystemPowerStatus(out var status) && status.AcLine == 0;
+    public bool IsPluggedIn => GetSystemPowerStatus(out var status) && HasMainsPower(status.AcLine, status.Battery);
+
+    // Some desktops report an unknown power line, but without a battery they can only be plugged in.
+    internal static bool HasMainsPower(byte acLine, byte battery) =>
+        acLine == 1 || (acLine == 255 && battery == 128);
 
     public bool NeedsDiskCheck
     {
@@ -83,6 +96,17 @@ public sealed partial class SystemInfo : ISystemInfo
         public byte AcLine, Battery, Percent, Saver;
         public int Life, FullLife;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        public uint Length, Load;
+        public ulong TotalPhysical, FreePhysical, TotalPageFile, FreePageFile, TotalVirtual, FreeVirtual, FreeExtended;
+    }
+
+    [LibraryImport("kernel32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GlobalMemoryStatusEx(ref MemoryStatus status);
 
     [LibraryImport("kernel32")]
     [return: MarshalAs(UnmanagedType.Bool)]

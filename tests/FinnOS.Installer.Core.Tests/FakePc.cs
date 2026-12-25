@@ -77,6 +77,9 @@ internal sealed class FakePc : IStorage, IFirmware, ISystemInfo, IDisposable
 
     public void FormatFat32(PartitionInfo partition, string label) => Step("Format");
 
+    public void Replace(PartitionInfo partition) =>
+        partitions[partitions.FindIndex(p => p.Id == partition.Id)] = partition with { Id = Guid.NewGuid() };
+
     public void Delete(PartitionInfo partition) => partitions.RemoveAll(p => p.Id == partition.Id);
 
     public string GetVolumePath(PartitionInfo partition) =>
@@ -116,7 +119,7 @@ internal sealed class FakePc : IStorage, IFirmware, ISystemInfo, IDisposable
 
     public bool IsX64 => true;
     public long InstalledMemory { get; set; } = 8 * ByteSize.GiB;
-    public bool IsOnBattery { get; set; }
+    public bool IsPluggedIn { get; set; } = true;
     public bool IsWindowsEncrypted { get; set; }
     public bool NeedsDiskCheck { get; set; }
     public bool FastStartup { get; set; } = true;

@@ -18,7 +18,8 @@ public sealed partial class ProgressPage : Page
         ("Prepare the restart", "\uE777"),
     ];
 
-    private readonly CancellationTokenSource cancellation = new();
+    private readonly SetupCancellation cancellation = new();
+    private bool running;
     private readonly List<SettingsCard> rows = [];
     private InstallChoice choice = null!;
     private SetupStep? shown;
@@ -34,13 +35,17 @@ public sealed partial class ProgressPage : Page
         }
     }
 
+    /// <summary>Cancels the download if it is still running. False once the disk is changing.</summary>
+    public bool TryLeave() => !running || cancellation.TryCancel();
+
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         choice = (InstallChoice)e.Parameter;
+        running = true;
         try
         {
-            await App.Engine.PrepareAsync(choice.FinnSize, new Progress<SetupProgress>(Show), cancellation.Token);
-            App.Window.IsBusy = false;
+            await App.Engine.PrepareAsync(choice.FinnSize, new Progress<SetupProgress>(Show), cancellation);
+            running = App.Window.IsBusy = false;
             App.Window.Show(typeof(StatusPage), new SetupSituation(SetupStatus.WaitingForRestart));
         }
         catch (OperationCanceledException)
@@ -54,7 +59,7 @@ public sealed partial class ProgressPage : Page
         }
         finally
         {
-            App.Window.IsBusy = false;
+            running = App.Window.IsBusy = false;
         }
     }
 
@@ -101,10 +106,15 @@ public sealed partial class ProgressPage : Page
         }
         Bar.Visibility = Visibility.Collapsed;
         Cancel.Content = "Start again";
+        Cancel.IsEnabled = true;
         Cancel.Visibility = Visibility.Visible;
         Cancel.Click -= OnCancel;
         Cancel.Click += (_, _) => App.Window.Show(typeof(CheckPage));
     }
 
-    private void OnCancel(object sender, RoutedEventArgs e) => cancellation.Cancel();
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        if (cancellation.TryCancel()) Cancel.IsEnabled = false;
+        else Cancel.Visibility = Visibility.Collapsed;
+    }
 }

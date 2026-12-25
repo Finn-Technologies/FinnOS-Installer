@@ -18,6 +18,7 @@ public sealed record SetupState
     public required InstallLayout Layout { get; init; }
     public required bool FastStartupWasOn { get; init; }
     public Guid? SetupPartitionId { get; init; }
+    public Guid? FinnPartitionId { get; init; }
     public ushort? BootEntry { get; init; }
 }
 

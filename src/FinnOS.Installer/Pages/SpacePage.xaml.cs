@@ -47,7 +47,8 @@ public sealed partial class SpacePage : Page, IBackPage
         long windowsSize = windows.Partition.Size - Chosen;
         Bar.Show(windowsSize, Chosen, report.Disk.Size - windows.Partition.Size);
         WindowsKeeps.Text = ByteSize.Format(windowsSize);
-        WindowsCard.Description = $"{ByteSize.Format(windows.FreeSpace - Chosen)} of it stays free";
+        WindowsCard.Description = $"{ByteSize.Format(windows.FreeSpace - Chosen)} of it stays free. " +
+            $"Setup also borrows {ByteSize.Format(LayoutPlanner.SetupSize)} until FinnOS is installed.";
     }
 
     public void GoBack() => App.Window.Show(typeof(CheckPage), back: true);
