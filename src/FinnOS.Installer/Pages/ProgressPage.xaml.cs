@@ -1,32 +1,36 @@
+using CommunityToolkit.WinUI.Controls;
 using FinnOS.Installer.Core;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace FinnOS.Installer.Pages;
 
 public sealed partial class ProgressPage : Page
 {
-    private static readonly string[] StepNames =
-        ["Download and verify FinnOS", "Make space next to Windows", "Create the FinnOS partition", "Copy setup files", "Prepare the restart"];
+    private static readonly (string Name, string Glyph)[] StepNames =
+    [
+        ("Download and verify FinnOS", "\uE896"),
+        ("Make space next to Windows", "\uE740"),
+        ("Create the FinnOS partition", "\uEDA2"),
+        ("Copy setup files", "\uE8C8"),
+        ("Prepare the restart", "\uE777"),
+    ];
 
     private readonly CancellationTokenSource cancellation = new();
-    private readonly List<(FontIcon Icon, TextBlock Text)> rows = [];
+    private readonly List<SettingsCard> rows = [];
     private InstallChoice choice = null!;
+    private SetupStep? shown;
 
     public ProgressPage()
     {
         InitializeComponent();
-        foreach (string name in StepNames)
+        foreach (var (name, glyph) in StepNames)
         {
-            var icon = new FontIcon { FontSize = 16, Width = 20 };
-            var text = new TextBlock { Text = name };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            row.Children.Add(icon);
-            row.Children.Add(text);
+            var row = new SettingsCard { Header = name, HeaderIcon = new FontIcon { Glyph = glyph } };
             Steps.Children.Add(row);
-            rows.Add((icon, text));
+            rows.Add(row);
         }
     }
 
@@ -60,25 +64,42 @@ public sealed partial class ProgressPage : Page
         App.Window.IsBusy = changesDisk;
         Cancel.Visibility = changesDisk ? Visibility.Collapsed : Visibility.Visible;
         Detail.Text = changesDisk ? "Keep the PC on. This can take several minutes." : "Nothing on the disk layout changes until the download is verified.";
-        for (int i = 0; i < rows.Count; i++)
-        {
-            bool done = i < (int)progress.Step, current = i == (int)progress.Step;
-            rows[i].Icon.Glyph = done ? "\uE73E" : current ? "\uE768" : "\uEA3A";
-            rows[i].Icon.Foreground = (Brush)Application.Current.Resources[
-                done ? "SystemFillColorSuccessBrush" : current ? "AccentTextFillColorPrimaryBrush" : "TextFillColorTertiaryBrush"];
-            rows[i].Text.Style = (Style)Application.Current.Resources[current ? "BodyStrongTextBlockStyle" : "BodyTextBlockStyle"];
-        }
+        if (progress.Step != shown) ShowStep(progress.Step);
         // Verification reports nothing, so a full bar would look stuck.
         Bar.IsIndeterminate = progress.Fraction is null or >= 1;
         Bar.Value = (progress.Fraction ?? 0) * 100;
     }
 
+    private void ShowStep(SetupStep step)
+    {
+        shown = step;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            bool done = i < (int)step, current = i == (int)step;
+            FrameworkElement status = current
+                ? new ProgressRing { Width = 16, Height = 16, MinWidth = 16, MinHeight = 16 }
+                : StatusIcon(done ? "SuccessIconStyle" : "PendingIconStyle");
+            AutomationProperties.SetName(status, done ? "Done" : current ? "In progress" : "Waiting");
+            rows[i].Content = status;
+        }
+    }
+
+    private static FontIcon StatusIcon(string style) => new() { Style = (Style)Application.Current.Resources[style] };
+
     private void ShowFailure(string message)
     {
         Heading.Text = "FinnOS could not be prepared";
-        Detail.Text = message;
-        Bar.IsIndeterminate = false;
-        Bar.ShowError = true;
+        Detail.Text = "";
+        Problem.Title = "Setup stopped";
+        Problem.Message = message;
+        Problem.IsOpen = true;
+        if (shown is { } step)
+        {
+            var status = StatusIcon("ErrorIconStyle");
+            AutomationProperties.SetName(status, "Failed");
+            rows[(int)step].Content = status;
+        }
+        Bar.Visibility = Visibility.Collapsed;
         Cancel.Content = "Start again";
         Cancel.Visibility = Visibility.Visible;
         Cancel.Click -= OnCancel;

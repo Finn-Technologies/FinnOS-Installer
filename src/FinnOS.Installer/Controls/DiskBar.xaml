@@ -1,0 +1,31 @@
+<UserControl
+    x:Class="FinnOS.Installer.Controls.DiskBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Height="64" ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="WindowsColumn" MinWidth="8" />
+            <ColumnDefinition x:Name="FinnColumn" MinWidth="8" />
+            <ColumnDefinition x:Name="OtherColumn" MinWidth="8" />
+        </Grid.ColumnDefinitions>
+        <Border x:Name="WindowsPart" Grid.Column="0" Background="{ThemeResource ControlAltFillColorTertiaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" SizeChanged="OnPartSizeChanged">
+            <StackPanel Orientation="Horizontal" Spacing="12" Padding="12,0" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE770;" FontSize="16" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                <StackPanel>
+                    <TextBlock Text="Windows" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="WindowsSize" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border x:Name="FinnOSPart" Grid.Column="1" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" SizeChanged="OnPartSizeChanged">
+            <StackPanel Orientation="Horizontal" Spacing="12" Padding="12,0" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xEDA2;" FontSize="16" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                <StackPanel>
+                    <TextBlock Text="FinnOS" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="FinnOSSize" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border x:Name="OtherPart" Grid.Column="2" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+    </Grid>
+</UserControl>

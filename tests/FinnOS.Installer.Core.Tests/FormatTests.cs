@@ -58,7 +58,40 @@ public class FormatTests
         }
     }
 
-    private sealed class Server(byte[] content) : HttpMessageHandler
+    [Theory]
+    [InlineData(1000, true)]
+    [InlineData(0, false)]
+    public async Task A_stalled_download_resumes_only_while_it_makes_progress(int bytesPerConnection, bool completes)
+    {
+        byte[] content = RandomNumberGenerator.GetBytes(3000);
+        var release = new Release("1", new Uri("https://example.test/a.iso"), content.Length,
+            Convert.ToHexString(SHA256.HashData(content)));
+        string folder = Directory.CreateTempSubdirectory("finnos-download-").FullName;
+        try
+        {
+            var downloader = new ImageDownloader(
+                new HttpClient(new Server(content, bytesPerConnection)), TimeSpan.FromMilliseconds(200));
+            var download = downloader.DownloadAsync(release, folder, new Progress<double>(), default)
+                .WaitAsync(TimeSpan.FromSeconds(20));
+            if (completes) Assert.Equal(content, File.ReadAllBytes(await download));
+            else await Assert.ThrowsAsync<SetupException>(() => download);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private sealed class StallingStream(byte[] data) : MemoryStream(data)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancel = default)
+        {
+            if (Position == Length) await Task.Delay(Timeout.Infinite, cancel);
+            return await base.ReadAsync(buffer, cancel);
+        }
+    }
+
+    private sealed class Server(byte[] content, int? stallAfter = null) : HttpMessageHandler
     {
         public long LastOffset { get; private set; }
 
@@ -67,7 +100,9 @@ public class FormatTests
             LastOffset = request.Headers.Range?.Ranges.Single().From ?? 0;
             return Task.FromResult(new HttpResponseMessage(LastOffset > 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
             {
-                Content = new ByteArrayContent(content[(int)LastOffset..]),
+                Content = stallAfter is { } count && LastOffset + count < content.Length
+                    ? new StreamContent(new StallingStream(content[(int)LastOffset..((int)LastOffset + count)]))
+                    : new ByteArrayContent(content[(int)LastOffset..]),
             });
         }
     }

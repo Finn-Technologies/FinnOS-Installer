@@ -4,8 +4,10 @@ using System.Security.Cryptography;
 
 namespace FinnOS.Installer.Core;
 
-public sealed class ImageDownloader(HttpClient http)
+public sealed class ImageDownloader(HttpClient http, TimeSpan? stallLimit = null)
 {
+    private readonly TimeSpan stallLimit = stallLimit ?? TimeSpan.FromSeconds(30);
+
     /// <summary>Downloads the image, resuming a partial file, and verifies it before returning.</summary>
     public async Task<string> DownloadAsync(
         Release release, string folder, IProgress<double> progress, CancellationToken cancel)
@@ -40,7 +42,29 @@ public sealed class ImageDownloader(HttpClient http)
     private async Task FetchAsync(
         Release release, string partial, IProgress<double> progress, CancellationToken cancel)
     {
-        long done = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+        while (true)
+        {
+            long before = SizeOf(partial);
+            try
+            {
+                await FetchOnceAsync(release, partial, progress, cancel);
+                return;
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException
+                || e is OperationCanceledException && !cancel.IsCancellationRequested)
+            {
+                if (SizeOf(partial) > before) continue;
+                throw new SetupException("FinnOS could not be downloaded. Check the internet connection and try again.", e);
+            }
+        }
+    }
+
+    private static long SizeOf(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
+
+    private async Task FetchOnceAsync(
+        Release release, string partial, IProgress<double> progress, CancellationToken cancel)
+    {
+        long done = SizeOf(partial);
         if (done == release.Size) return;
         if (done > release.Size)
         {
@@ -50,28 +74,25 @@ public sealed class ImageDownloader(HttpClient http)
 
         using var request = new HttpRequestMessage(HttpMethod.Get, release.Url);
         if (done > 0) request.Headers.Range = new RangeHeaderValue(done, null);
-        try
-        {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
-            response.EnsureSuccessStatusCode();
-            bool resumed = response.StatusCode == HttpStatusCode.PartialContent;
-            if (!resumed) done = 0;
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        stall.CancelAfter(stallLimit);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token);
+        response.EnsureSuccessStatusCode();
+        bool resumed = response.StatusCode == HttpStatusCode.PartialContent;
+        if (!resumed) done = 0;
 
-            await using var source = await response.Content.ReadAsStreamAsync(cancel);
-            await using var file = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create);
-            byte[] buffer = new byte[1 << 20];
-            int read;
-            while ((read = await source.ReadAsync(buffer, cancel)) > 0)
-            {
-                await file.WriteAsync(buffer.AsMemory(0, read), cancel);
-                done += read;
-                if (done > release.Size) break;
-                progress.Report((double)done / release.Size);
-            }
-        }
-        catch (Exception e) when (e is HttpRequestException or IOException)
+        await using var source = await response.Content.ReadAsStreamAsync(stall.Token);
+        await using var file = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create);
+        byte[] buffer = new byte[1 << 20];
+        while (true)
         {
-            throw new SetupException("FinnOS could not be downloaded. Check the internet connection and try again.", e);
+            stall.CancelAfter(stallLimit);
+            int read = await source.ReadAsync(buffer, stall.Token);
+            if (read == 0) break;
+            await file.WriteAsync(buffer.AsMemory(0, read), cancel);
+            done += read;
+            if (done > release.Size) break;
+            progress.Report((double)done / release.Size);
         }
     }
 }

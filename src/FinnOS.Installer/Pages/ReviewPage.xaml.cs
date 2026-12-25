@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Navigation;
 
 namespace FinnOS.Installer.Pages;
 
-public sealed partial class ReviewPage : Page
+public sealed partial class ReviewPage : Page, IBackPage
 {
     private InstallChoice choice = null!;
 
@@ -15,15 +15,15 @@ public sealed partial class ReviewPage : Page
     {
         choice = (InstallChoice)e.Parameter;
         long before = choice.Report.Windows!.Partition.Size;
-        WindowsText.Text = $"Shrinks from {ByteSize.Format(before)} to {ByteSize.Format(before - choice.FinnSize)}. " +
+        WindowsCard.Description = $"Shrinks from {ByteSize.Format(before)} to {ByteSize.Format(before - choice.FinnSize)}. " +
             $"Setup also borrows {ByteSize.Format(LayoutPlanner.SetupSize)} until FinnOS is installed.";
-        FinnText.Text = $"Version {Release.Current.Version} is downloaded ({ByteSize.Format(Release.Current.Size)}) " +
+        FinnCard.Description = $"Version {Release.Current.Version} is downloaded ({ByteSize.Format(Release.Current.Size)}) " +
             $"and installed in its own {ByteSize.Format(choice.FinnSize)} partition.";
     }
 
     private void OnAgreedChanged(object sender, RoutedEventArgs e) => Start.IsEnabled = Agreed.IsChecked == true;
 
-    private void OnBack(object sender, RoutedEventArgs e) => App.Window.Show(typeof(SpacePage), choice);
+    public void GoBack() => App.Window.Show(typeof(SpacePage), choice, back: true);
 
     private void OnStart(object sender, RoutedEventArgs e) => App.Window.Show(typeof(ProgressPage), choice);
 }

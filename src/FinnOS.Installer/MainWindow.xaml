@@ -8,13 +8,14 @@
     </Window.SystemBackdrop>
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
             <RowDefinition />
         </Grid.RowDefinitions>
-        <StackPanel x:Name="TitleBarArea" Orientation="Horizontal" Padding="16,0" Spacing="12">
-            <Image Source="ms-appx:///Assets/Installer.png" Width="18" Height="18" />
-            <TextBlock Text="FinnOS Installer" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-        </StackPanel>
-        <Frame x:Name="Pages" Grid.Row="1" IsNavigationStackEnabled="False" />
+        <TitleBar x:Name="AppTitleBar" Title="FinnOS Installer" BackRequested="OnBackRequested">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/Installer.png" />
+            </TitleBar.IconSource>
+        </TitleBar>
+        <Frame x:Name="Pages" Grid.Row="1" IsNavigationStackEnabled="False" Navigated="OnNavigated" />
     </Grid>
 </Window>

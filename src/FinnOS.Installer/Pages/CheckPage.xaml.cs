@@ -19,10 +19,11 @@ public sealed partial class CheckPage : Page
     private async Task CheckAsync()
     {
         Results.ItemsSource = null;
-        Busy.IsActive = true;
+        ResultsHeader.Visibility = Visibility.Collapsed;
+        Busy.Visibility = Visibility.Visible;
         Next.IsEnabled = false;
         Again.Visibility = Visibility.Collapsed;
-        Summary.Text = "Checking this PC";
+        ShowSummary(InfoBarSeverity.Informational, "Checking this PC", "");
         try
         {
             var situation = await Task.Run(App.Engine.GetSituation);
@@ -34,19 +35,19 @@ public sealed partial class CheckPage : Page
             report = await Task.Run(App.Engine.Preflight.Run);
             // Problems come first, so they are visible without scrolling.
             Results.ItemsSource = report.Checks.OrderBy(c => c.Passed).Select(c => new CheckRow(c)).ToList();
-            Summary.Text = report.CanInstall
-                ? "This PC is ready. Windows, your apps and your files stay where they are."
-                : "Fix the items below to continue. Nothing on this PC has changed.";
+            ResultsHeader.Visibility = Visibility.Visible;
+            if (report.CanInstall) ShowSummary(InfoBarSeverity.Success, "This PC is ready", "Next, choose how much space FinnOS gets.");
+            else ShowSummary(InfoBarSeverity.Warning, "This PC is not ready yet", "Fix the items below to continue. Nothing on this PC has changed.");
             Next.IsEnabled = report.CanInstall;
         }
         catch (Exception error)
         {
             App.Log(error);
-            Summary.Text = $"This PC could not be checked. {error.Message}";
+            ShowSummary(InfoBarSeverity.Error, "This PC could not be checked", error.Message);
         }
         finally
         {
-            Busy.IsActive = false;
+            Busy.Visibility = Visibility.Collapsed;
         }
         if (!Next.IsEnabled) Again.Visibility = Visibility.Visible;
     }
@@ -63,6 +64,7 @@ public sealed partial class CheckPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
             Title = "Restart to firmware settings?",
             Content = "Save your work first. In the firmware settings, turn Secure Boot off, save, and start Windows. Then open FinnOS Installer again.",
             PrimaryButtonText = "Restart",
@@ -76,7 +78,14 @@ public sealed partial class CheckPage : Page
         }
         catch (SetupException error)
         {
-            Summary.Text = error.Message;
+            ShowSummary(InfoBarSeverity.Error, "The PC could not be restarted", error.Message);
         }
+    }
+
+    private void ShowSummary(InfoBarSeverity severity, string title, string message)
+    {
+        Summary.Severity = severity;
+        Summary.Title = title;
+        Summary.Message = message;
     }
 }

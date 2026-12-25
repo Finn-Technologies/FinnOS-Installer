@@ -2,37 +2,58 @@
     x:Class="FinnOS.Installer.Pages.SpacePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
     xmlns:controls="using:FinnOS.Installer.Controls">
-    <Grid Padding="40,8,40,28" RowSpacing="24">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Spacing="4">
-            <TextBlock Text="Choose space for FinnOS" Style="{StaticResource TitleTextBlockStyle}" />
-            <TextBlock Text="The space comes from free space on the Windows drive." Style="{StaticResource SecondaryTextStyle}" />
-        </StackPanel>
-        <Border Grid.Row="1" Style="{StaticResource CardStyle}" VerticalAlignment="Top">
-            <StackPanel Spacing="20">
-                <TextBlock x:Name="DiskName" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                <controls:DiskBar x:Name="Bar" />
-                <Grid ColumnSpacing="20">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Slider x:Name="Size" ValueChanged="OnSizeChanged" StepFrequency="1" VerticalAlignment="Center"
-                            IsThumbToolTipEnabled="False" AutomationProperties.Name="Space for FinnOS in gigabytes" />
-                    <NumberBox x:Name="Exact" Grid.Column="1" Header="FinnOS (GB)" Width="140" SpinButtonPlacementMode="Inline"
-                               ValueChanged="OnExactChanged" />
-                </Grid>
-                <TextBlock x:Name="Remaining" Style="{StaticResource SecondaryTextStyle}" />
+        <ScrollViewer>
+            <StackPanel Padding="36,16,36,24" MaxWidth="1000" Spacing="4">
+                <TextBlock Text="Choose space for FinnOS" Style="{StaticResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
+                <TextBlock Text="The space comes from free space on the Windows drive." Style="{StaticResource SecondaryTextStyle}" />
+                <TextBlock Text="Disk" Style="{StaticResource SectionHeaderStyle}" />
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xEDA2;" FontSize="20" />
+                            <StackPanel Grid.Column="1">
+                                <TextBlock x:Name="DiskName" />
+                                <TextBlock x:Name="DiskSize" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                        <controls:DiskBar x:Name="Bar" />
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="Size" Style="{StaticResource SectionHeaderStyle}" />
+                <toolkit:SettingsCard x:Name="SizeCard" Header="Space for FinnOS (GB)">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE740;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <Slider x:Name="Size" Width="200" ValueChanged="OnSizeChanged" StepFrequency="1" VerticalAlignment="Center"
+                                IsThumbToolTipEnabled="False" AutomationProperties.Name="Space for FinnOS in gigabytes" />
+                        <NumberBox x:Name="Exact" Width="128" SpinButtonPlacementMode="Inline" ValueChanged="OnExactChanged"
+                                   AutomationProperties.Name="Exact space for FinnOS in gigabytes" />
+                    </StackPanel>
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard x:Name="WindowsCard" Header="Windows keeps">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE770;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <TextBlock x:Name="WindowsKeeps" />
+                </toolkit:SettingsCard>
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Style="{StaticResource FooterStyle}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="Next" Style="{StaticResource WideAccentButtonStyle}" Click="OnNext" />
             </StackPanel>
         </Border>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="Back" Style="{StaticResource WideButtonStyle}" Click="OnBack" />
-            <Button Content="Review" Style="{StaticResource WideAccentButtonStyle}" Click="OnNext" />
-        </StackPanel>
     </Grid>
 </Page>

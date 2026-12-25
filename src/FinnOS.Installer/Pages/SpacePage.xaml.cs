@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Navigation;
 
 namespace FinnOS.Installer.Pages;
 
-public sealed partial class SpacePage : Page
+public sealed partial class SpacePage : Page, IBackPage
 {
     private PreflightReport report = null!;
 
@@ -21,7 +21,9 @@ public sealed partial class SpacePage : Page
         else report = (PreflightReport)e.Parameter;
 
         var limits = report.Limits!;
-        DiskName.Text = $"{report.Disk.Name}, {ByteSize.Format(report.Disk.Size)}";
+        DiskName.Text = report.Disk.Name;
+        DiskSize.Text = ByteSize.Format(report.Disk.Size);
+        SizeCard.Description = $"From {ByteSize.Format(limits.Minimum)} to {ByteSize.Format(limits.Maximum)}";
         // Maximum first: a range control clamps its value whenever a bound moves.
         Size.Maximum = Exact.Maximum = limits.Maximum / ByteSize.GiB;
         Size.Minimum = Exact.Minimum = limits.Minimum / ByteSize.GiB;
@@ -44,10 +46,11 @@ public sealed partial class SpacePage : Page
         var windows = report.Windows!;
         long windowsSize = windows.Partition.Size - Chosen;
         Bar.Show(windowsSize, Chosen, report.Disk.Size - windows.Partition.Size);
-        Remaining.Text = $"Windows keeps {ByteSize.Format(windowsSize)}, with {ByteSize.Format(windows.FreeSpace - Chosen)} free.";
+        WindowsKeeps.Text = ByteSize.Format(windowsSize);
+        WindowsCard.Description = $"{ByteSize.Format(windows.FreeSpace - Chosen)} of it stays free";
     }
 
-    private void OnBack(object sender, RoutedEventArgs e) => App.Window.Show(typeof(CheckPage));
+    public void GoBack() => App.Window.Show(typeof(CheckPage), back: true);
 
     private void OnNext(object sender, RoutedEventArgs e) =>
         App.Window.Show(typeof(ReviewPage), new InstallChoice(report, Chosen));
