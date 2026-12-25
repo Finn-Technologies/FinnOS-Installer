@@ -1,0 +1,50 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: [macos/**, .github/workflows/macos.yml]
+  pull_request:
+    paths: [macos/**, .github/workflows/macos.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: macos
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the pinned FinnOS engine
+        run: scripts/fetch-engine.sh
+      - name: Test the engine on made-up Macs
+        run: python3 -B Tests/engine/test_engine.py -v
+      - name: Test the app
+        run: swift test
+      - name: Install and remove on a disk image
+        run: |
+          command -v zstd >/dev/null || brew install zstd
+          sudo env PATH="$PATH" python3 -B Tests/engine/test_disk_image.py -v
+      - name: Build the debug app and take screenshots
+        run: |
+          scripts/build.sh debug .build/debug-app
+          scripts/screenshots.sh
+      - name: Build the app
+        run: |
+          scripts/build.sh release
+          ditto -c -k --keepParent "artifacts/FinnOS Installer.app" "artifacts/FinnOS-Installer-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinnOS-Installer-macOS
+          path: macos/artifacts/FinnOS-Installer-macOS.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macOS-screenshots
+          path: macos/artifacts/screenshots
+          if-no-files-found: warn
