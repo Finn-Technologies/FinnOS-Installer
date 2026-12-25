@@ -1,0 +1,294 @@
+using System.Security.Cryptography;
+
+namespace FinnOS.Installer.Core;
+
+public enum SetupStep { Download, Shrink, Partition, Copy, Startup }
+
+public sealed record SetupProgress(SetupStep Step, double? Fraction = null);
+
+public enum SetupStatus { NotStarted, Interrupted, WaitingForRestart, Failed, Installed }
+
+public sealed record SetupSituation(SetupStatus Status, string Message = "", string? LogPath = null);
+
+public sealed class SetupEngine(
+    IStorage storage, IFirmware firmware, ISystemInfo system, ImageDownloader downloader, string dataFolder)
+{
+    public const string BootEntryName = "FinnOS Setup";
+    private const string SetupLabel = "FINNSETUP";
+    private const string LoaderPath = @"\EFI\BOOT\BOOTX64.EFI";
+
+    private readonly SetupStateStore states = new(dataFolder);
+
+    public Preflight Preflight { get; } = new(storage, firmware, system);
+
+    /// <summary>Works out where a previous run left off.</summary>
+    public SetupSituation GetSituation()
+    {
+        var state = states.Load();
+        if (state is null) return new(SetupStatus.NotStarted);
+        if (state.Stage != SetupStage.ReadyToRestart) return new(SetupStatus.Interrupted);
+
+        var disk = storage.GetDisk(state.DiskId);
+        var setup = disk.Partitions.SingleOrDefault(p => p.Id == state.SetupPartitionId);
+        // Without the setup partition there is no result to read. FinnOS boot files
+        // mean it may be installed, and an installed system must never be undone.
+        if (setup is null)
+            return new(Directory.Exists(FinnBootFolder(disk)) ? SetupStatus.Installed : SetupStatus.Interrupted);
+        string folder = Path.Combine(storage.GetVolumePath(setup), HandoffFiles.Folder);
+        string resultPath = Path.Combine(folder, "result.txt");
+        if (!File.Exists(resultPath))
+            return Directory.Exists(FinnBootFolder(disk))
+                ? new(SetupStatus.Failed, "FinnOS did not report a result.")
+                : new(SetupStatus.WaitingForRestart);
+
+        string log = Path.Combine(dataFolder, "install.log");
+        string source = Path.Combine(folder, "install.log");
+        if (File.Exists(source)) File.Copy(source, log, overwrite: true);
+        return HandoffResult.Parse(File.ReadAllText(resultPath)) switch
+        {
+            { Succeeded: true } => new(SetupStatus.Installed, LogPath: log),
+            { } failed => new(SetupStatus.Failed, failed.Message, log),
+            null => new(SetupStatus.Failed, "FinnOS did not report a result.", log),
+        };
+    }
+
+    public async Task PrepareAsync(long finnSize, IProgress<SetupProgress> progress, CancellationToken cancel)
+    {
+        progress = new Throttle(progress);
+        progress.Report(new(SetupStep.Download, 0));
+        string image = await Task.Run(() => downloader.DownloadAsync(Release.Current, dataFolder,
+            new Relay<double>(f => progress.Report(new(SetupStep.Download, f))), cancel), cancel);
+        cancel.ThrowIfCancellationRequested();
+        await Task.Run(() => ChangeDisk(image, finnSize, progress), CancellationToken.None);
+    }
+
+    internal void ChangeDisk(string image, long finnSize, IProgress<SetupProgress> progress)
+    {
+        if (states.Load() is not null) throw new SetupException("An earlier setup has to be undone first.");
+        // The PC may have changed during a long download.
+        var report = Preflight.Run();
+        if (!report.CanInstall || finnSize > report.Limits!.Maximum)
+            throw new SetupException("This PC changed since it was checked. Start again.");
+
+        var windows = report.Windows!;
+        var state = new SetupState
+        {
+            DiskId = report.Disk.Id,
+            WindowsPartitionId = windows.Partition.Id,
+            OriginalWindowsSize = windows.Partition.Size,
+            Layout = LayoutPlanner.Create(windows, finnSize),
+            FastStartupWasOn = system.FastStartup,
+        };
+        states.Save(state);
+        try
+        {
+            Apply(state, report.Disk, image, progress);
+        }
+        catch (Exception failure)
+        {
+            string reason = failure is SetupException ? failure.Message : $"Setup stopped: {failure.Message}";
+            try
+            {
+                Undo();
+            }
+            catch (Exception undo)
+            {
+                throw new SetupException(
+                    $"{reason} The disk space could not be returned to Windows yet: {undo.Message}", failure);
+            }
+            throw new SetupException($"{reason} The disk was put back as it was.", failure);
+        }
+    }
+
+    private void Apply(SetupState state, DiskInfo disk, string image, IProgress<SetupProgress> progress)
+    {
+        var layout = state.Layout;
+        // Fast Startup hibernates Windows, which would lose data if FinnOS opened its drive.
+        system.FastStartup = false;
+
+        progress.Report(new(SetupStep.Shrink));
+        storage.Resize(WindowsPartition(disk, state), layout.WindowsSize);
+
+        progress.Report(new(SetupStep.Partition));
+        var setup = storage.CreatePartition(disk, layout.SetupOffset, layout.SetupSize, PartitionInfo.BasicData);
+        state = state with { SetupPartitionId = setup.Id };
+        states.Save(state);
+        var root = storage.CreatePartition(disk, layout.FinnOffset, layout.FinnSize, PartitionInfo.LinuxFilesystem);
+        storage.ClearSignatures(disk, root);
+        storage.FormatFat32(setup, SetupLabel);
+
+        string target = storage.GetVolumePath(setup);
+        using (var source = storage.MountImage(image))
+            CopyImage(source.Root, target, new Relay<double>(f => progress.Report(new(SetupStep.Copy, f))));
+
+        var current = storage.GetDisk(disk.Id);
+        VerifyLayout(disk, current, state);
+        WriteHandoff(target, current, root, setup);
+
+        progress.Report(new(SetupStep.Startup));
+        state = SelectForNextStartup(state, current);
+        states.Save(state with { Stage = SetupStage.ReadyToRestart });
+    }
+
+    private SetupState SelectForNextStartup(SetupState state, DiskInfo disk)
+    {
+        var setup = disk.Partitions.SingleOrDefault(p => p.Id == state.SetupPartitionId)
+            ?? throw new SetupException("The setup partition could not be found.");
+        setup = setup with { Number = storage.GetTableSlot(disk, setup) };
+        RemoveBootEntry(state);
+        ushort entry = firmware.AddEntry(EfiLoadOption.Create(BootEntryName, setup, disk.SectorSize, LoaderPath));
+        state = state with { BootEntry = entry };
+        states.Save(state);
+        firmware.RequestOneTimeBoot(entry);
+        return state;
+    }
+
+    /// <summary>Selects setup for the next startup again, in case an earlier restart did not reach it.</summary>
+    public void SelectForNextStartup()
+    {
+        if (states.Load() is not { Stage: SetupStage.ReadyToRestart } state)
+            throw new SetupException("FinnOS is not ready to install.");
+        SelectForNextStartup(state, storage.GetDisk(state.DiskId));
+    }
+
+    /// <summary>Removes everything setup created and gives the space back to Windows.</summary>
+    public void Undo()
+    {
+        var state = states.Load() ?? throw new SetupException("There is nothing to undo.");
+        if (GetSituation().Status == SetupStatus.Installed) throw new SetupException("FinnOS is already installed.");
+        states.Save(state with { Stage = SetupStage.Preparing });
+        RemoveBootEntry(state);
+        var disk = storage.GetDisk(state.DiskId);
+        // Setup only starts on a PC without this folder, so it can only be ours.
+        string boot = FinnBootFolder(disk);
+        if (Directory.Exists(boot)) Directory.Delete(boot, recursive: true);
+        DeleteAt(disk, state.Layout.FinnOffset, state.Layout.FinnSize);
+        DeleteAt(disk, state.Layout.SetupOffset, state.Layout.SetupSize);
+        Grow(state, state.OriginalWindowsSize);
+        system.FastStartup = state.FastStartupWasOn;
+        states.Clear();
+    }
+
+    /// <summary>Removes the temporary setup files after a successful installation.</summary>
+    public void Finish()
+    {
+        if (GetSituation().Status != SetupStatus.Installed) throw new SetupException("FinnOS is not installed yet.");
+        var state = states.Load()!;
+        RemoveBootEntry(state);
+        DeleteAt(storage.GetDisk(state.DiskId), state.Layout.SetupOffset, state.Layout.SetupSize);
+        Grow(state, long.MaxValue);
+        states.Clear();
+        File.Delete(Path.Combine(dataFolder, Release.Current.FileName));
+    }
+
+    private string FinnBootFolder(DiskInfo disk) =>
+        Path.Combine(storage.GetVolumePath(disk.Efi!), "EFI", "FinnOS");
+
+    private void RemoveBootEntry(SetupState state)
+    {
+        if (state.BootEntry is { } entry) firmware.RemoveEntry(entry, BootEntryName);
+    }
+
+    private void DeleteAt(DiskInfo disk, long offset, long size)
+    {
+        var found = disk.Partitions.SingleOrDefault(p => p.Offset == offset);
+        if (found is null) return;
+        if (found.Size != size)
+            throw new SetupException("The disk was changed outside this app, so nothing more will be removed.");
+        storage.Delete(found);
+    }
+
+    private void Grow(SetupState state, long size)
+    {
+        var windows = WindowsPartition(storage.GetDisk(state.DiskId), state);
+        size = Math.Min(size, storage.GetMaximumSize(windows));
+        if (size > windows.Size) storage.Resize(windows, size);
+    }
+
+    private static PartitionInfo WindowsPartition(DiskInfo disk, SetupState state) =>
+        disk.Partitions.SingleOrDefault(p => p.Id == state.WindowsPartitionId)
+        ?? throw new SetupException("The Windows partition could not be found.");
+
+    private static void VerifyLayout(DiskInfo before, DiskInfo after, SetupState state)
+    {
+        long[] created = [state.Layout.SetupOffset, state.Layout.FinnOffset];
+        var expected = before.Partitions.Where(p => p.Id != state.WindowsPartitionId)
+            .Select(p => (p.Id, p.Type, p.Offset, p.Size)).ToHashSet();
+        var actual = after.Partitions.Where(p => p.Id != state.WindowsPartitionId && !created.Contains(p.Offset))
+            .Select(p => (p.Id, p.Type, p.Offset, p.Size)).ToHashSet();
+        var windows = WindowsPartition(after, state);
+        if (!expected.SetEquals(actual) || windows.End > state.Layout.SetupOffset ||
+            windows.Offset != WindowsPartition(before, state).Offset)
+            throw new SetupException("The disk layout is not what setup expected.");
+    }
+
+    private static void WriteHandoff(string target, DiskInfo disk, PartitionInfo root, PartitionInfo setup)
+    {
+        string entries = Path.Combine(target, "loader", "entries");
+        string folder = Path.Combine(target, HandoffFiles.Folder);
+        Directory.CreateDirectory(entries);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(target, "loader", "loader.conf"), HandoffFiles.LoaderConfiguration());
+        File.WriteAllText(Path.Combine(entries, "finnos-setup.conf"), HandoffFiles.LoaderEntry(setup.Id));
+        File.WriteAllText(Path.Combine(folder, "finnos-setup.sh"), HandoffFiles.Script());
+        File.WriteAllText(Path.Combine(folder, "plan.conf"), HandoffFiles.Plan(disk, disk.Efi!.Id, root.Id, setup.Id));
+    }
+
+    private static readonly string[] ImageFiles =
+    [
+        @"EFI\BOOT\BOOTX64.EFI",
+        @"finn\boot\x86_64\vmlinuz-linux",
+        @"finn\boot\x86_64\initramfs-linux.img",
+        @"finn\x86_64\airootfs.sfs",
+        @"finn\x86_64\airootfs.sha512",
+    ];
+
+    private static void CopyImage(string source, string target, IProgress<double> progress)
+    {
+        long total = ImageFiles.Sum(f => new FileInfo(Path.Combine(source, f)).Length);
+        long done = 0;
+        byte[] buffer = new byte[4 * ByteSize.MiB];
+        foreach (string file in ImageFiles)
+        {
+            string output = Path.Combine(target, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using (var from = File.OpenRead(Path.Combine(source, file)))
+            using (var to = File.Create(output))
+            {
+                int read;
+                while ((read = from.Read(buffer)) > 0)
+                {
+                    to.Write(buffer, 0, read);
+                    hash.AppendData(buffer, 0, read);
+                    done += read;
+                    progress.Report((double)done / total);
+                }
+                to.Flush(flushToDisk: true);
+            }
+            using var copy = File.OpenRead(output);
+            if (!SHA256.HashData(copy).AsSpan().SequenceEqual(hash.GetHashAndReset()))
+                throw new SetupException("The setup files were not copied correctly. The drive may be failing.");
+        }
+    }
+
+    // Data arrives in thousands of small blocks. Redrawing for each one stalls the app.
+    private sealed class Throttle(IProgress<SetupProgress> target) : IProgress<SetupProgress>
+    {
+        private SetupProgress? last;
+
+        public void Report(SetupProgress value)
+        {
+            if (last?.Step == value.Step && last.Fraction is { } before && value.Fraction is { } now &&
+                now < 1 && now - before < 0.005) return;
+            last = value;
+            target.Report(value);
+        }
+    }
+
+    // Progress<T> posts to a captured context, which could reorder reports made here.
+    private sealed class Relay<T>(Action<T> action) : IProgress<T>
+    {
+        public void Report(T value) => action(value);
+    }
+}

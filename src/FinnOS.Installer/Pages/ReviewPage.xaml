@@ -1,0 +1,50 @@
+<Page
+    x:Class="FinnOS.Installer.Pages.ReviewPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer>
+            <StackPanel Padding="36,16,36,24" MaxWidth="1000" Spacing="4">
+                <TextBlock Text="Review the changes" Style="{StaticResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
+                <TextBlock Text="You can undo everything until FinnOS is installed." Style="{StaticResource SecondaryTextStyle}" />
+                <TextBlock Text="What changes" Style="{StaticResource SectionHeaderStyle}" />
+                <toolkit:SettingsCard x:Name="WindowsCard" Header="Windows">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE770;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard x:Name="FinnCard" Header="FinnOS">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard Header="Startup"
+                                      Description="A menu lets you choose FinnOS or Windows each time the PC starts. FinnOS starts after 10 seconds.">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE7E8;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard Header="Fast Startup"
+                                      Description="Turned off in Windows, so both systems can safely share the disk.">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE945;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <TextBlock Text="Before you continue" Style="{StaticResource SectionHeaderStyle}" />
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Back up your files first"
+                         Message="Setup keeps Windows and your files, but a power cut or a failing drive during a disk change can still cause data loss." />
+            </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="1" Style="{StaticResource FooterStyle}">
+            <Grid ColumnSpacing="16">
+                <CheckBox x:Name="Agreed" Content="My important files are backed up" Margin="12,0,0,0" Checked="OnAgreedChanged" Unchecked="OnAgreedChanged" />
+                <Button x:Name="Start" Content="Prepare FinnOS" HorizontalAlignment="Right" Style="{StaticResource WideAccentButtonStyle}" Click="OnStart" IsEnabled="False" />
+            </Grid>
+        </Border>
+    </Grid>
+</Page>
