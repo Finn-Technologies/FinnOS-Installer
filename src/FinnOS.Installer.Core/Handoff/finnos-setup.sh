@@ -114,7 +114,10 @@ restore_windows_boot() {
 }
 
 boot_order() { efibootmgr | sed -n 's/^BootOrder: //p'; }
-finnos_entries() { efibootmgr | sed -nE 's/^Boot([0-9A-Fa-f]{4})\*? FinnOS([[:space:]].*)?$//p'; }
+# The one-time "FinnOS Setup" entry belongs to the Windows app, which removes it.
+finnos_entries() {
+    efibootmgr | grep -v ' FinnOS Setup' | sed -nE 's/^Boot([0-9A-Fa-f]{4})\*? FinnOS([[:space:]].*)?$/\1/p'
+}
 
 # A half-finished FinnOS must never come before Windows at startup.
 restore_boot_order() {
@@ -144,14 +147,15 @@ show_boot_menu() {
 }
 
 report() {
-    local setup mnt="$WORK/setup"
-    setup="$(by_partuuid "${PLAN_VALUE[setup]:-none}")" || return 0
+    local setup mnt="$WORK/setup" rc=0
+    setup="$(by_partuuid "${PLAN_VALUE[setup]:-none}")" || return 1
     mkdir -p "$mnt"
-    mount -t vfat "$setup" "$mnt" || return 0
+    mount -t vfat "$setup" "$mnt" || return 1
     cp "$LOG" "$mnt/finnos-setup/install.log"
-    printf 'status=%s\nmessage=%s\n' "$1" "$2" >"$mnt/finnos-setup/result.txt"
+    printf 'status=%s\nmessage=%s\n' "$1" "$2" >"$mnt/finnos-setup/result.txt" || rc=1
     sync
-    umount "$mnt"
+    umount "$mnt" || rc=1
+    return "$rc"
 }
 
 finish() {
@@ -216,10 +220,16 @@ main() {
     restore_windows_boot || fail "Windows boot files could not be verified."
     [ "$(recorded_layout)" = "$(current_layout)" ] || fail "The partition table changed unexpectedly."
     log "Windows boot files and partition table verified"
-    report success "FinnOS is installed."
     screen ""
-    screen "  FinnOS is installed. Restarting."
-    finish 5
+    if report success "FinnOS is installed."; then
+        screen "  FinnOS is installed. Restarting."
+        finish 5
+    else
+        screen "  FinnOS is installed, but this could not be saved for Windows."
+        screen "  Restarting in 30 seconds. If FinnOS starts, open FinnOS Installer in"
+        screen "  Windows and choose Keep FinnOS."
+        finish 30
+    fi
 }
 
 [ "${BASH_SOURCE[0]}" != "$0" ] || main

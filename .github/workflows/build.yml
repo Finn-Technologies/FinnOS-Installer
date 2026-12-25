@@ -18,7 +18,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Check the handoff script
         shell: bash
-        run: bash -n src/FinnOS.Installer.Core/Handoff/finnos-setup.sh
+        run: bash -n src/FinnOS.Installer.Core/Handoff/finnos-setup.sh && bash tests/handoff.sh
       - name: Test
         run: dotnet test tests/FinnOS.Installer.Core.Tests
       - name: Publish

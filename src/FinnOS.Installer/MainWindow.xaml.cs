@@ -22,7 +22,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Installer.ico"));
-        AppWindow.Closing += (_, e) => e.Cancel = IsBusy;
+        AppWindow.Closing += (_, e) => 
+            e.Cancel = IsBusy || (Pages.Content is ProgressPage page && !page.TryLeave());
         Pages.Loaded += OnLoaded;
         Pages.Navigate(typeof(CheckPage));
     }

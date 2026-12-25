@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FinnOS.Installer.Core;
 using Microsoft.UI.Xaml;
 
@@ -28,7 +29,17 @@ public partial class App : Application
             Exit();
             return;
         }
-        ProtectedFolder.Create(DataFolder);
+        try
+        {
+            ProtectedFolder.Create(DataFolder);
+        }
+        catch (Exception error) when (error is SetupException or IOException or UnauthorizedAccessException)
+        {
+            MessageBox(0, $"FinnOS Installer cannot use its folder safely, so it did not start.\n\n{DataFolder}\n{error.Message}",
+                "FinnOS Installer", 0x10);
+            Exit();
+            return;
+        }
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("FinnOS-Installer");
         Engine = new SetupEngine(
@@ -37,8 +48,13 @@ public partial class App : Application
         Window.Activate();
     }
 
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern int MessageBox(nint owner, string text, string caption, uint type);
+
     public static void Log(Exception error)
     {
+        // Until the engine exists the folder has not been secured.
+        if (Engine is null) return;
         try
         {
             Directory.CreateDirectory(DataFolder);

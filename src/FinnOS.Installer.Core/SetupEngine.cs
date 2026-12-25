@@ -6,7 +6,7 @@ public enum SetupStep { Download, Shrink, Partition, Copy, Startup }
 
 public sealed record SetupProgress(SetupStep Step, double? Fraction = null);
 
-public enum SetupStatus { NotStarted, Interrupted, WaitingForRestart, Failed, Installed }
+public enum SetupStatus { NotStarted, Interrupted, WaitingForRestart, Failed, Unconfirmed, Installed }
 
 public sealed record SetupSituation(SetupStatus Status, string Message = "", string? LogPath = null);
 
@@ -36,10 +36,9 @@ public sealed class SetupEngine(
             return new(Directory.Exists(FinnBootFolder(disk)) ? SetupStatus.Installed : SetupStatus.Interrupted);
         string folder = Path.Combine(storage.GetVolumePath(setup), HandoffFiles.Folder);
         string resultPath = Path.Combine(folder, "result.txt");
-        if (!File.Exists(resultPath))
-            return Directory.Exists(FinnBootFolder(disk))
-                ? new(SetupStatus.Failed, "FinnOS did not report a result.")
-                : new(SetupStatus.WaitingForRestart);
+        // Setup can finish and still fail to save its result, so only the user can tell.
+        var unreported = Directory.Exists(FinnBootFolder(disk)) ? SetupStatus.Unconfirmed : SetupStatus.WaitingForRestart;
+        if (!File.Exists(resultPath)) return new(unreported);
 
         string log = Path.Combine(dataFolder, "install.log");
         string source = Path.Combine(folder, "install.log");
@@ -48,21 +47,21 @@ public sealed class SetupEngine(
         {
             { Succeeded: true } => new(SetupStatus.Installed, LogPath: log),
             { } failed => new(SetupStatus.Failed, failed.Message, log),
-            null => new(SetupStatus.Failed, "FinnOS did not report a result.", log),
+            null => new(unreported, LogPath: log),
         };
     }
 
-    public async Task PrepareAsync(long finnSize, IProgress<SetupProgress> progress, CancellationToken cancel)
+    public async Task PrepareAsync(long finnSize, IProgress<SetupProgress> progress, SetupCancellation cancel)
     {
         progress = new Throttle(progress);
         progress.Report(new(SetupStep.Download, 0));
         string image = await Task.Run(() => downloader.DownloadAsync(Release.Current, dataFolder,
-            new Relay<double>(f => progress.Report(new(SetupStep.Download, f))), cancel), cancel);
-        cancel.ThrowIfCancellationRequested();
-        await Task.Run(() => ChangeDisk(image, finnSize, progress), CancellationToken.None);
+            new Relay<double>(f => progress.Report(new(SetupStep.Download, f))), cancel.Token), cancel.Token);
+        await Task.Run(() => ChangeDisk(image, finnSize, progress, cancel), CancellationToken.None);
     }
 
-    internal void ChangeDisk(string image, long finnSize, IProgress<SetupProgress> progress)
+    internal void ChangeDisk(
+        string image, long finnSize, IProgress<SetupProgress> progress, SetupCancellation cancel)
     {
         if (states.Load() is not null) throw new SetupException("An earlier setup has to be undone first.");
         // The PC may have changed during a long download.
@@ -79,6 +78,7 @@ public sealed class SetupEngine(
             Layout = LayoutPlanner.Create(windows, finnSize),
             FastStartupWasOn = system.FastStartup,
         };
+        cancel.Commit();
         states.Save(state);
         try
         {
@@ -114,6 +114,8 @@ public sealed class SetupEngine(
         state = state with { SetupPartitionId = setup.Id };
         states.Save(state);
         var root = storage.CreatePartition(disk, layout.FinnOffset, layout.FinnSize, PartitionInfo.LinuxFilesystem);
+        state = state with { FinnPartitionId = root.Id };
+        states.Save(state);
         storage.ClearSignatures(disk, root);
         storage.FormatFat32(setup, SetupLabel);
 
@@ -126,21 +128,19 @@ public sealed class SetupEngine(
         WriteHandoff(target, current, root, setup);
 
         progress.Report(new(SetupStep.Startup));
-        state = SelectForNextStartup(state, current);
-        states.Save(state with { Stage = SetupStage.ReadyToRestart });
+        SelectForNextStartup(state, current);
     }
 
-    private SetupState SelectForNextStartup(SetupState state, DiskInfo disk)
+    private void SelectForNextStartup(SetupState state, DiskInfo disk)
     {
         var setup = disk.Partitions.SingleOrDefault(p => p.Id == state.SetupPartitionId)
             ?? throw new SetupException("The setup partition could not be found.");
         setup = setup with { Number = storage.GetTableSlot(disk, setup) };
         RemoveBootEntry(state);
         ushort entry = firmware.AddEntry(EfiLoadOption.Create(BootEntryName, setup, disk.SectorSize, LoaderPath));
-        state = state with { BootEntry = entry };
-        states.Save(state);
+        // Saved first: once the request is made, any restart may install FinnOS.
+        states.Save(state with { BootEntry = entry, Stage = SetupStage.ReadyToRestart });
         firmware.RequestOneTimeBoot(entry);
-        return state;
     }
 
     /// <summary>Selects setup for the next startup again, in case an earlier restart did not reach it.</summary>
@@ -151,34 +151,61 @@ public sealed class SetupEngine(
         SelectForNextStartup(state, storage.GetDisk(state.DiskId));
     }
 
-    /// <summary>Removes everything setup created and gives the space back to Windows.</summary>
-    public void Undo()
+    /// <summary>
+    /// Removes everything setup created and gives the space back to Windows. When setup
+    /// reported no result, the user has to confirm that FinnOS does not work.
+    /// </summary>
+    public void Undo(bool confirmed = false)
     {
         var state = states.Load() ?? throw new SetupException("There is nothing to undo.");
-        if (GetSituation().Status == SetupStatus.Installed) throw new SetupException("FinnOS is already installed.");
+        var status = GetSituation().Status;
+        if (status == SetupStatus.Installed) throw new SetupException("FinnOS is already installed.");
+        if (status == SetupStatus.Unconfirmed && !confirmed) throw new SetupException("FinnOS may be installed.");
+        var disk = storage.GetDisk(state.DiskId);
+        var finn = FindFinn(disk, state);
+        var setup = FindSetup(disk, state);
         states.Save(state with { Stage = SetupStage.Preparing });
         RemoveBootEntry(state);
-        var disk = storage.GetDisk(state.DiskId);
         // Setup only starts on a PC without this folder, so it can only be ours.
         string boot = FinnBootFolder(disk);
         if (Directory.Exists(boot)) Directory.Delete(boot, recursive: true);
-        DeleteAt(disk, state.Layout.FinnOffset, state.Layout.FinnSize);
-        DeleteAt(disk, state.Layout.SetupOffset, state.Layout.SetupSize);
-        Grow(state, state.OriginalWindowsSize);
+        if (finn is not null) storage.Delete(finn);
+        if (setup is not null) storage.Delete(setup);
+        // Windows may round the size it can reach.
+        if (Grow(state, state.OriginalWindowsSize) < state.OriginalWindowsSize - ByteSize.MiB)
+            throw new SetupException(
+                "Windows could not get all of its space back. Remove any partition made after it, then try Undo again.");
         system.FastStartup = state.FastStartupWasOn;
         states.Clear();
     }
 
     /// <summary>Removes the temporary setup files after a successful installation.</summary>
-    public void Finish()
+    public void Finish(bool confirmed = false)
     {
-        if (GetSituation().Status != SetupStatus.Installed) throw new SetupException("FinnOS is not installed yet.");
+        var status = GetSituation().Status;
+        if (status != SetupStatus.Installed && !(status == SetupStatus.Unconfirmed && confirmed))
+            throw new SetupException("FinnOS is not installed yet.");
         var state = states.Load()!;
+        var setup = FindSetup(storage.GetDisk(state.DiskId), state);
+        // Before anything else, so a failure here leaves Finish ready to try again.
+        DeleteDownload();
         RemoveBootEntry(state);
-        DeleteAt(storage.GetDisk(state.DiskId), state.Layout.SetupOffset, state.Layout.SetupSize);
+        if (setup is not null) storage.Delete(setup);
         Grow(state, long.MaxValue);
         states.Clear();
-        File.Delete(Path.Combine(dataFolder, Release.Current.FileName));
+    }
+
+    private void DeleteDownload()
+    {
+        try
+        {
+            File.Delete(Path.Combine(dataFolder, Release.Current.FileName));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new SetupException(
+                "The FinnOS download is in use and could not be deleted. Close the program using it, then try again.", e);
+        }
     }
 
     private string FinnBootFolder(DiskInfo disk) =>
@@ -189,20 +216,32 @@ public sealed class SetupEngine(
         if (state.BootEntry is { } entry) firmware.RemoveEntry(entry, BootEntryName);
     }
 
-    private void DeleteAt(DiskInfo disk, long offset, long size)
+    private static PartitionInfo? FindFinn(DiskInfo disk, SetupState state) => FindCreated(
+        disk, state.FinnPartitionId, PartitionInfo.LinuxFilesystem, state.Layout.FinnOffset, state.Layout.FinnSize);
+
+    private static PartitionInfo? FindSetup(DiskInfo disk, SetupState state) => FindCreated(
+        disk, state.SetupPartitionId, PartitionInfo.BasicData, state.Layout.SetupOffset, state.Layout.SetupSize);
+
+    // The identifier is missing only if setup was interrupted right after creating the
+    // partition. Its type, place and size always have to match.
+    private static PartitionInfo? FindCreated(DiskInfo disk, Guid? id, Guid type, long offset, long size)
     {
-        var found = disk.Partitions.SingleOrDefault(p => p.Offset == offset);
-        if (found is null) return;
-        if (found.Size != size)
-            throw new SetupException("The disk was changed outside this app, so nothing more will be removed.");
-        storage.Delete(found);
+        var found = disk.Partitions.SingleOrDefault(p => p.Id == id)
+            ?? disk.Partitions.SingleOrDefault(p => p.Offset == offset);
+        if (found is null) return null;
+        if ((id is not null && found.Id != id) || (found.Type, found.Offset, found.Size) != (type, offset, size))
+            throw new SetupException("The disk was changed outside this app, so nothing was removed.");
+        return found;
     }
 
-    private void Grow(SetupState state, long size)
+    /// <summary>Grows Windows as far as it can, up to the size given, and returns its new size.</summary>
+    private long Grow(SetupState state, long size)
     {
         var windows = WindowsPartition(storage.GetDisk(state.DiskId), state);
         size = Math.Min(size, storage.GetMaximumSize(windows));
-        if (size > windows.Size) storage.Resize(windows, size);
+        if (size <= windows.Size) return windows.Size;
+        storage.Resize(windows, size);
+        return size;
     }
 
     private static PartitionInfo WindowsPartition(DiskInfo disk, SetupState state) =>

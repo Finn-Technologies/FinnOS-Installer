@@ -44,9 +44,10 @@ public sealed partial class Firmware : IFirmware
 
     public void RemoveEntry(ushort entry, string description)
     {
+        // Another tool may have reused the number since. Its startup choice is not ours to clear.
+        if (Read(Name(entry)) is not { } option || EfiLoadOption.Description(option) != description) return;
         if (Read("BootNext") is { Length: 2 } next && BitConverter.ToUInt16(next) == entry) Write("BootNext", []);
-        if (Read(Name(entry)) is { } option && EfiLoadOption.Description(option) == description)
-            Write(Name(entry), []);
+        Write(Name(entry), []);
     }
 
     private static string Name(int number) => $"Boot{number:X4}";

@@ -18,7 +18,7 @@ The boot menu then offers FinnOS and Windows each time the PC starts.
 - Before writing, FinnOS setup compares every partition with the list Windows recorded. It stops if anything differs.
 - Windows boot files are backed up before the installation and compared afterwards.
 - Setup is selected for one startup only. If it does not finish, Windows starts as usual.
-- Undo removes the new partitions and returns the space until FinnOS is installed.
+- Undo removes the new partitions and returns the space until FinnOS is installed. If setup could not report its result, the app asks whether FinnOS works before it removes anything.
 
 Back up important files first. A power cut or a failing drive during a disk change can still cause data loss.
 
@@ -26,7 +26,8 @@ Back up important files first. A power cut or a failing drive during a disk chan
 
 - 64-bit Intel or AMD PC with UEFI and at least 4 GB of memory
 - One basic GPT disk with Windows. RAID, dynamic disks and Storage Spaces are not supported.
-- At least 33 GB that Windows can release: 20 GB for FinnOS, 3 GB for setup, 10 GB kept free
+- At least 34 GB free on the Windows drive: 20 GB for FinnOS, 3 GB for setup, 10 GB that stays free, and room for alignment
+- A Windows partition that can shrink by at least 24 GB. Files that Windows cannot move can lower this limit.
 - Secure Boot off, because FinnOS 0.0.3 is not signed for it
 - BitLocker and device encryption off
 
@@ -36,6 +37,7 @@ Needs Windows and the .NET 10 SDK.
 
 ```powershell
 dotnet test tests/FinnOS.Installer.Core.Tests
+bash tests/handoff.sh
 dotnet publish src/FinnOS.Installer -c Release -o artifacts/app
 ```
 

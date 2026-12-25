@@ -36,6 +36,12 @@ public sealed partial class StatusPage : Page
                 Problem.Message = situation.Message;
                 Problem.IsOpen = true;
                 break;
+            case SetupStatus.Unconfirmed:
+                Undo.Content = "Remove FinnOS";
+                Show("CautionIconStyle", "Check whether FinnOS works",
+                    "Setup did not report how it ended. Restart and choose FinnOS in the boot menu. If it starts, come back here and " +
+                    "keep it. If it does not start, or there is no menu, remove it to give the space back to Windows.", "Keep FinnOS");
+                break;
             default:
                 Undo.Visibility = Visibility.Collapsed;
                 Show("CautionIconStyle", "Setup was interrupted",
@@ -65,7 +71,10 @@ public sealed partial class StatusPage : Page
                 });
                 break;
             case SetupStatus.Installed:
-                if (await RunAsync(App.Engine.Finish)) ShowFinished();
+                if (await RunAsync(() => App.Engine.Finish())) ShowFinished();
+                break;
+            case SetupStatus.Unconfirmed:
+                if (await RunAsync(() => App.Engine.Finish(confirmed: true))) ShowFinished();
                 break;
             default:
                 await UndoAsync();
@@ -77,7 +86,24 @@ public sealed partial class StatusPage : Page
 
     private async Task UndoAsync()
     {
-        if (await RunAsync(App.Engine.Undo)) App.Window.Show(typeof(CheckPage));
+        bool confirmed = situation.Status == SetupStatus.Unconfirmed;
+        if (confirmed && !await ConfirmRemovalAsync()) return;
+        if (await RunAsync(() => App.Engine.Undo(confirmed))) App.Window.Show(typeof(CheckPage));
+    }
+
+    private async Task<bool> ConfirmRemovalAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = "Remove FinnOS?",
+            Content = "FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. Windows stays as it is.",
+            PrimaryButtonText = "Remove",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private void ShowFinished()

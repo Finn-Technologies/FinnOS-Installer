@@ -34,7 +34,8 @@ public sealed class Preflight(IStorage storage, IFirmware firmware, ISystemInfo 
         Check("Drive encryption", !system.IsWindowsEncrypted, "Off",
             "Turn off BitLocker or device encryption and wait for it to finish. Otherwise Windows may ask for its recovery key.",
             CheckHelp.EncryptionSettings);
-        Check("Power", !system.IsOnBattery, "Plugged in", "Plug the PC in before you continue.");
+        Check("Power", system.IsPluggedIn, "Plugged in",
+            "Windows does not report that this PC is plugged in. Plug it in before you continue.");
         Check("Windows drive", !system.NeedsDiskCheck, "No errors reported",
             "Windows needs to check this drive for errors. Restart the PC, then try again.");
 

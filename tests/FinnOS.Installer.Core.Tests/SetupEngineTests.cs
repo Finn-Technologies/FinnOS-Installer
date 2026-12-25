@@ -17,7 +17,7 @@ public sealed class SetupEngineTests : IDisposable
 
     public void Dispose() => pc.Dispose();
 
-    private void Prepare() => engine.ChangeDisk("finnos.iso", FinnSize, new Progress<SetupProgress>());
+    private void Prepare() => engine.ChangeDisk("finnos.iso", FinnSize, new Progress<SetupProgress>(), new SetupCancellation());
 
     private string SetupFolder => Path.Combine(
         pc.GetVolumePath(pc.Table.Single(p => p.Size == LayoutPlanner.SetupSize)), HandoffFiles.Folder);
@@ -114,7 +114,7 @@ public sealed class SetupEngineTests : IDisposable
     {
         Prepare();
         File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\nmessage=Done\n");
-        Assert.Throws<SetupException>(engine.Undo);
+        Assert.Throws<SetupException>(() => engine.Undo());
         Assert.Contains(pc.Table, p => p.Type == PartitionInfo.LinuxFilesystem);
     }
 
@@ -124,7 +124,7 @@ public sealed class SetupEngineTests : IDisposable
         Prepare();
         pc.Delete(pc.Table.Single(p => p.Size == LayoutPlanner.SetupSize));
         Directory.CreateDirectory(Path.Combine(pc.EfiFolder, "EFI", "FinnOS"));
-        Assert.Throws<SetupException>(engine.Undo);
+        Assert.Throws<SetupException>(() => engine.Undo());
         Assert.Contains(pc.Table, p => p.Type == PartitionInfo.LinuxFilesystem);
     }
 
@@ -134,9 +134,122 @@ public sealed class SetupEngineTests : IDisposable
         Prepare();
         var finn = pc.Table.Single(p => p.Type == PartitionInfo.LinuxFilesystem);
         pc.Resize(finn, finn.Size - ByteSize.GiB);
-        Assert.Throws<SetupException>(engine.Undo);
+        Assert.Throws<SetupException>(() => engine.Undo());
         Assert.Contains(pc.Table, p => p.Id == finn.Id);
     }
+
+    private void AddFinnBootFiles() => Directory.CreateDirectory(Path.Combine(pc.EfiFolder, "EFI", "FinnOS"));
+
+    [Fact]
+    public void A_missing_result_needs_confirmation_before_FinnOS_is_removed()
+    {
+        Prepare();
+        AddFinnBootFiles();
+        Assert.Equal(SetupStatus.Unconfirmed, engine.GetSituation().Status);
+        var table = pc.Table;
+
+        Assert.Throws<SetupException>(() => engine.Undo());
+        Assert.Throws<SetupException>(() => engine.Finish());
+        Assert.Equal(table, pc.Table);
+        Assert.True(Directory.Exists(Path.Combine(pc.EfiFolder, "EFI", "FinnOS")));
+
+        engine.Undo(confirmed: true);
+        Assert.Equal(original, pc.Table);
+    }
+
+    [Fact]
+    public void An_unreadable_result_needs_confirmation_too()
+    {
+        Prepare();
+        AddFinnBootFiles();
+        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "");
+        Assert.Equal(SetupStatus.Unconfirmed, engine.GetSituation().Status);
+
+        engine.Finish(confirmed: true);
+        Assert.Contains(pc.Table, p => p.Type == PartitionInfo.LinuxFilesystem);
+        Assert.Equal(original.Count + 1, pc.Table.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_replacement_partition_is_never_deleted(bool replaceFinn)
+    {
+        Prepare();
+        pc.Replace(pc.Table.Single(p => replaceFinn
+            ? p.Type == PartitionInfo.LinuxFilesystem : p.Size == LayoutPlanner.SetupSize));
+        AddFinnBootFiles();
+        var table = pc.Table;
+
+        // Without its setup partition the app treats FinnOS as installed, which blocks Undo as well.
+        Assert.Throws<SetupException>(() => engine.Undo(confirmed: true));
+        if (!replaceFinn) Assert.Throws<SetupException>(() => engine.Finish());
+
+        Assert.Equal(table, pc.Table);
+        Assert.True(Directory.Exists(Path.Combine(pc.EfiFolder, "EFI", "FinnOS")));
+    }
+
+    [Fact]
+    public void Undo_can_be_repeated_until_Windows_has_all_its_space()
+    {
+        Prepare();
+        var finn = pc.Table.Single(p => p.Type == PartitionInfo.LinuxFilesystem);
+        pc.Delete(finn);
+        var obstacle = pc.CreatePartition(
+            pc.GetWindowsDisk(), finn.Offset + ByteSize.GiB, ByteSize.GiB, PartitionInfo.BasicData);
+
+        Assert.Throws<SetupException>(() => engine.Undo());
+        Assert.Contains(obstacle, pc.Table);
+        Assert.Equal(SetupStatus.Interrupted, engine.GetSituation().Status);
+
+        pc.Delete(obstacle);
+        engine.Undo();
+        Assert.Equal(original, pc.Table);
+        Assert.Equal(SetupStatus.NotStarted, engine.GetSituation().Status);
+    }
+
+    [Fact]
+    public void Finish_can_be_repeated_when_the_download_is_in_use()
+    {
+        Prepare();
+        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\n");
+        string image = Path.Combine(pc.DataFolder, Release.Current.FileName);
+        using (new FileStream(image, FileMode.Create, FileAccess.Write, FileShare.None))
+            Assert.Throws<SetupException>(() => engine.Finish());
+        Assert.Equal(SetupStatus.Installed, engine.GetSituation().Status);
+
+        engine.Finish();
+        Assert.False(File.Exists(image));
+        Assert.Equal(SetupStatus.NotStarted, engine.GetSituation().Status);
+    }
+
+    [Fact]
+    public void Cancelling_first_leaves_the_disk_alone()
+    {
+        var cancel = new SetupCancellation();
+        Assert.True(cancel.TryCancel());
+        Assert.Throws<OperationCanceledException>(() =>
+            engine.ChangeDisk("finnos.iso", FinnSize, new Progress<SetupProgress>(), cancel));
+        Assert.Equal(original, pc.Table);
+        Assert.Equal(SetupStatus.NotStarted, engine.GetSituation().Status);
+    }
+
+    [Fact]
+    public void Cancelling_is_refused_once_the_disk_has_changed()
+    {
+        var cancel = new SetupCancellation();
+        engine.ChangeDisk("finnos.iso", FinnSize, new Progress<SetupProgress>(), cancel);
+        Assert.False(cancel.TryCancel());
+    }
+
+    [Theory]
+    [InlineData(1, 1, true)]
+    [InlineData(255, 128, true)]
+    [InlineData(0, 1, false)]
+    [InlineData(255, 1, false)]
+    [InlineData(255, 255, false)]
+    public void Only_confirmed_mains_power_counts(byte acLine, byte battery, bool expected) =>
+        Assert.Equal(expected, SystemInfo.HasMainsPower(acLine, battery));
 
     [Fact]
     public void Preflight_blocks_every_unsafe_PC()
@@ -147,7 +260,7 @@ public sealed class SetupEngineTests : IDisposable
             ("Secure Boot", () => pc.IsSecureBootOn = true, () => pc.IsSecureBootOn = false),
             ("Drive encryption", () => pc.IsWindowsEncrypted = true, () => pc.IsWindowsEncrypted = false),
             ("Startup mode", () => pc.IsUefi = false, () => pc.IsUefi = true),
-            ("Power", () => pc.IsOnBattery = true, () => pc.IsOnBattery = false),
+            ("Power", () => pc.IsPluggedIn = false, () => pc.IsPluggedIn = true),
             ("Windows drive", () => pc.NeedsDiskCheck = true, () => pc.NeedsDiskCheck = false),
             ("Memory", () => pc.InstalledMemory = 2 * ByteSize.GiB, () => pc.InstalledMemory = 8 * ByteSize.GiB),
         ];
