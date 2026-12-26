@@ -17,7 +17,7 @@ defaults:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Get the pinned FinnOS engine
@@ -30,6 +30,8 @@ jobs:
         run: |
           command -v zstd >/dev/null || brew install zstd
           sudo env PATH="$PATH" python3 -B Tests/engine/test_disk_image.py -v
+      - name: Prepare, finish and undo for Intel on a disk image
+        run: sudo python3 -B Tests/engine/test_intel_disk.py -v
       - name: Build the debug app and take screenshots
         run: |
           scripts/build.sh debug .build/debug-app
@@ -49,15 +51,19 @@ jobs:
           path: macos/artifacts/screenshots
           if-no-files-found: warn
 
+  # The Intel runner answers each diskutil call after up to 30 seconds, too slow for the disk-image tests.
   intel:
     runs-on: macos-15-intel
-    timeout-minutes: 12
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Get the pinned FinnOS engine
         run: scripts/fetch-engine.sh
-      - name: Prepare, finish and undo on a disk image
+      - name: Test the engine
+        run: python3 -B Tests/engine/test_engine.py -v
+      - name: Read this Mac's disk
+        run: sudo python3 -B Engine/finn_mac_setup.py status
+      - name: Test the app
         run: |
-          python3 -B Tests/engine/test_engine.py -v
-          (while sleep 60; do echo "--- $(date)"; ps -axo etime,time,command | grep -E "diskutil|hdiutil|newfs|fsck|python3|bsdtar|mount" | grep -v grep; df -h / | tail -1; done) &
-          sudo python3 -B -u -c 'import faulthandler,sys,runpy; faulthandler.dump_traceback_later(120, repeat=True); sys.path.insert(0,"Tests/engine"); sys.argv=["Tests/engine/test_intel_disk.py","-v"]; runpy.run_path(sys.argv[0], run_name="__main__")'
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          swift test
