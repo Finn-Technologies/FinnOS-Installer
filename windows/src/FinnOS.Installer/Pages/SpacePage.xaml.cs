@@ -51,7 +51,7 @@ public sealed partial class SpacePage : Page, IBackPage
             $"Setup also borrows {ByteSize.Format(LayoutPlanner.SetupSize)} until FinnOS is installed.";
     }
 
-    public void GoBack() => App.Window.Show(typeof(CheckPage), back: true);
+    public void GoBack() => App.Window.Show(typeof(CheckPage), Chosen, back: true);
 
     private void OnNext(object sender, RoutedEventArgs e) =>
         App.Window.Show(typeof(ReviewPage), new InstallChoice(report, Chosen));

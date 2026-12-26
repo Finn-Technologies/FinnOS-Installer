@@ -25,7 +25,7 @@ Text in this file is exact. `{System}` is the system whose space is used, for ex
 - 860 × 680 by default, at least 560 × 480. The title is **FinnOS Installer**.
 - Content scrolls. The footer with the buttons does not. The main button is on the right with the accent color, and a second one is to its left.
 - On Windows, content is at most 1000 wide with 36 on both sides.
-- Choose space and Review have a back button in the title bar. The choice is kept when going back.
+- Choose space and Review have a back button in the title bar. The choice is kept when going back, also to Check. If less space is available after the new check, the choice drops to the new maximum.
 - The window cannot close while the disk changes. Closing during the download cancels it.
 
 Pages follow this order: Check, Choose space, Review, Progress, Status. On start, the app shows Status instead if an earlier setup is not finished.
@@ -84,7 +84,7 @@ If the disk holds other systems, show each as its own neutral part with its name
 ### Limits
 
 - FinnOS gets at least 20 GB. The step is 1 GB.
-- The most is what {System} can release, less 10 GB that always stays free, 3 GB for setup, and 2 MB for alignment.
+- The most is what {System} can release, less 10 GB that always stays free, 3 GB for setup, and 2 MB for alignment. The Windows app also leaves out what is still to be downloaded to that drive, plus 1 GB for other files written meanwhile. The check right before the disk changes uses the real free space.
 - The suggestion is half of that, between 20 and 64 GB.
 
 ## Review

@@ -32,6 +32,7 @@ internal sealed class FakePc : IStorage, IFirmware, ISystemInfo, IDisposable
     public IReadOnlyList<PartitionInfo> Table => partitions.OrderBy(p => p.Offset).ToList();
     public Dictionary<ushort, byte[]> BootEntries { get; } = [];
     public ushort? BootNext { get; private set; }
+    public long FreeSpace { get; set; } = 120 * ByteSize.GiB;
     public string? FailAt { get; set; }
 
     public SetupEngine CreateEngine() => new(this, this, this, new ImageDownloader(new HttpClient()), DataFolder);
@@ -52,7 +53,7 @@ internal sealed class FakePc : IStorage, IFirmware, ISystemInfo, IDisposable
         new(0, DiskId, "Test disk", 202 * ByteSize.GiB + 2 * ByteSize.MiB, true, false, 512, Table);
 
     public WindowsVolume GetWindowsVolume(DiskInfo disk) =>
-        new(disk.Partitions.Single(p => p.DriveLetter == 'C'), 120 * ByteSize.GiB, 90 * ByteSize.GiB);
+        new(disk.Partitions.Single(p => p.DriveLetter == 'C'), FreeSpace, 210 * ByteSize.GiB - FreeSpace);
 
     public long GetMaximumSize(PartitionInfo partition) =>
         Table.First(p => p.Offset > partition.Offset).Offset - partition.Offset;

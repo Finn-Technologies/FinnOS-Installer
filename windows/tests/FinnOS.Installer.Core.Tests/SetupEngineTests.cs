@@ -54,6 +54,30 @@ public sealed class SetupEngineTests : IDisposable
     }
 
     [Fact]
+    public void The_largest_size_still_fits_after_the_download()
+    {
+        long largest = engine.Check().Limits!.Maximum;
+        pc.FreeSpace -= Release.Current.Size + ByteSize.GiB / 2;
+
+        engine.ChangeDisk("finnos.iso", largest, new Progress<SetupProgress>(), new SetupCancellation());
+
+        Assert.Equal(SetupStatus.WaitingForRestart, engine.GetSituation().Status);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".part")]
+    public void Space_is_not_reserved_twice_for_a_saved_download(string suffix)
+    {
+        long before = engine.Check().Limits!.Maximum;
+        Directory.CreateDirectory(pc.DataFolder);
+        using (var file = File.Create(Path.Combine(pc.DataFolder, Release.Current.FileName + suffix)))
+            file.SetLength(Release.Current.Size);
+
+        Assert.True(engine.Check().Limits!.Maximum > before);
+    }
+
+    [Fact]
     public void The_plan_lists_every_partition()
     {
         Prepare();

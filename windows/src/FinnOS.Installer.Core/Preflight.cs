@@ -19,7 +19,7 @@ public sealed partial class Preflight(IStorage storage, IFirmware firmware, ISys
     private const long MinimumMemory = 3584 * ByteSize.MiB;
     private const long MinimumEfiSpace = 10 * ByteSize.MiB;
 
-    public PreflightReport Run()
+    public PreflightReport Run(long pending = 0)
     {
         var checks = new List<CheckResult>();
         void Check(string title, bool passed, string good, string bad, CheckHelp help = CheckHelp.None) =>
@@ -51,7 +51,7 @@ public sealed partial class Preflight(IStorage storage, IFirmware firmware, ISys
         string? efiProblem = FindEfiProblem(disk);
         Check("Boot partition", efiProblem is null, "Ready", efiProblem ?? "");
         var windows = storage.GetWindowsVolume(disk);
-        var limits = LayoutPlanner.GetLimits(windows);
+        var limits = LayoutPlanner.GetLimits(windows, pending);
         Check("Free space", limits.IsPossible, $"Up to {ByteSize.Format(limits.Maximum)} for FinnOS",
             $"FinnOS needs {ByteSize.Format(limits.Minimum)}. Windows can only release {ByteSize.Format(limits.Maximum)}. " +
             "Free up space, then try again.");
