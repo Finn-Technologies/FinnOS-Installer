@@ -108,7 +108,7 @@ def fill(
         # Whatever was here before must not look like a file system.
         run("wipefs", "--all", "--quiet", disk.device(part))
     run("mkfs.vfat", "-F", "32", "-n", "FINNSETUP", disk.device(setup))
-    if run("blkid", "-p", disk.device(root), allowed=(0, 2)).strip():
+    if run("blkid", "-p", "-s", "TYPE", "-o", "value", disk.device(root), allowed=(0, 2)).strip():
         raise SetupError("The FinnOS partition could not be cleared.")
     with mounted(disk.device(setup), write=True) as target:
         with mounted(image, "loop", kind="iso9660") as media:

@@ -283,26 +283,27 @@ class Shrink:
         if not firmware.is_first(self._own_entry()):
             raise SetupError("The firmware of this PC did not keep the startup order that the shrink needs.")
         self.screen(f"Checking {self.plan.system}")
-        disk, device = self.check()
+        _, device = self.check()
         size = self.plan.system_size
         with mounted(device, write=True, kind="ext4") as root:
             (root / RESERVED).unlink(missing_ok=True)
         if not ext4.is_clean(device):
             raise SetupError(f"The ext4 file system of {self.plan.system} has errors. Repair it first.")
         need = store_size(ext4.usage(device), ext4.read(device).inodes_in_use, size)
+        if ext4.minimum(device) + need > size:
+            raise SetupError(f"{self.plan.system} does not have enough free space for the shrink.")
         with mounted(device, write=True, kind="ext4") as root:
             place = reserve(device, root, size, need)
         if not ext4.is_clean(device):
             raise SetupError(f"The ext4 file system of {self.plan.system} has errors. Repair it first.")
-        if ext4.minimum(device) > size:
-            raise SetupError(f"{self.plan.system} does not have enough free space for the shrink.")
 
         self.screen(f"Making {self.plan.system} smaller. This can take a while.")
         with snapshot.store(device, place) as store:
             with snapshot.view(device, store) as view:
                 # resize2fs wants a full check first. Its note about that also stays in the store.
                 run("e2fsck", "-f", "-p", view)
-                run("resize2fs", view, f"{size // 1024}K")
+                # -f only skips the minimum, which counts the store almost twice. If room runs out, only the store is lost.
+                run("resize2fs", "-f", view, f"{size // 1024}K")
                 snapshot.check_room()
                 if ext4.read(view).size > size or not ext4.is_clean(view):
                     raise SetupError("The smaller file system did not pass its check. Nothing was changed.")
