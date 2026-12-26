@@ -51,7 +51,7 @@ jobs:
 
   intel:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: Get the pinned FinnOS engine
@@ -59,4 +59,5 @@ jobs:
       - name: Prepare, finish and undo on a disk image
         run: |
           python3 -B Tests/engine/test_engine.py -v
-          sudo python3 -B Tests/engine/test_intel_disk.py -v
+          (while sleep 60; do echo "--- $(date)"; ps -axo etime,time,command | grep -E "diskutil|hdiutil|newfs|fsck|python3|bsdtar|mount" | grep -v grep; df -h / | tail -1; done) &
+          sudo python3 -B -u -c 'import faulthandler,sys,runpy; faulthandler.dump_traceback_later(120, repeat=True); sys.path.insert(0,"Tests/engine"); sys.argv=["Tests/engine/test_intel_disk.py","-v"]; runpy.run_path(sys.argv[0], run_name="__main__")'
