@@ -1,7 +1,6 @@
 """What each file system allows while the system on it runs.
 
-A file system that can only shrink during the restart, such as ext4, would be another class here with its own `online`
-value. Setup would then also need a new field in plan.conf, see docs/handoff.md.
+Btrfs shrinks while its system runs. ext4 only shrinks during the restart, see shrink.py.
 """
 
 from __future__ import annotations
@@ -9,7 +8,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..model import SetupError
+from ..model import GIB, SetupError
+from . import ext4, shrink
 from .tools import run
 
 
@@ -63,8 +63,34 @@ class Btrfs:
             raise SetupError("The Btrfs file system does not have the size setup asked for.")
 
 
+class Ext4:
+    name = "ext4"
+    online = False
+
+    def __init__(self, device: str):
+        self.device = device
+
+    def problem(self, system: str) -> str:
+        if not ext4.read(self.device).is_known:
+            return f"The ext4 file system of {system} uses features that setup does not know, so it cannot shrink safely."
+        return ""
+
+    @property
+    def size(self) -> int:
+        return ext4.read(self.device).size
+
+    def releases(self, pending: int) -> int:
+        """The most the file system can give away in whole GiB, with room for `pending` new bytes and the changes."""
+        superblock, usage = ext4.read(self.device), ext4.usage(self.device)
+        least = ext4.minimum(self.device) + pending
+        for amount in range(superblock.size // GIB, 0, -1):
+            size = superblock.size - amount * GIB
+            if size > 0 and shrink.needed_space(usage, superblock.inodes_in_use, least, size) <= size:
+                return amount * GIB
+        return 0
+
+
 REASONS = {
-    "ext4": "{system} uses the ext4 file system, which cannot shrink while {system} runs.",
     "ext3": "{system} uses the ext3 file system, which cannot shrink while {system} runs.",
     "xfs": "{system} uses the XFS file system, which cannot shrink.",
 }
@@ -72,7 +98,7 @@ REASONS = {
 
 def reason(kind: str, system: str) -> str:
     """Why this app does not shrink a system, or an empty text if it can."""
-    if kind == "btrfs":
+    if kind in ("btrfs", "ext4"):
         return ""
     return REASONS.get(kind, "This app cannot shrink the {kind} file system of {system}.").format(system=system, kind=kind)
 
