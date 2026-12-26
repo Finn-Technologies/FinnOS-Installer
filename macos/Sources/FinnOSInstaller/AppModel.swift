@@ -31,6 +31,8 @@ final class AppModel: ObservableObject {
     @Published var situation = Situation.notStarted
     @Published var statusProblem: Problem?
     @Published var isWorking = false
+    @Published private(set) var isIntel = false
+    @Published private(set) var hasT2 = false
 
     /// True while quitting could leave the disk half changed.
     @Published private(set) var isBusy = false
@@ -43,6 +45,7 @@ final class AppModel: ObservableObject {
     private var started = false
     private var work: Task<Void, Never>?
     private var prepared: Preparation.Files?
+    private var preparedImage: Preparation.IntelFiles?
     private var pipe: PasswordPipe?
     private var activity: NSObjectProtocol?
 
@@ -84,26 +87,27 @@ final class AppModel: ObservableObject {
         report = nil
         checkProblem = nil
         let facts = await host.facts()
+        (isIntel, hasT2) = (!facts.appleSilicon, facts.hasT2)
         do {
             var setup: SetupReport?, inspection: Inspection?
-            if facts.appleSilicon, facts.hasTools {
+            if facts.hasTools {
                 setup = try await host.report()
-                situation = Situation(record: setup?.state, running: setup?.running ?? false, started: host.startTime)
+                situation = Situation(setup, appleSilicon: facts.appleSilicon, started: host.startTime)
                 if situation == .running { follow(); return }
                 if situation != .notStarted { showStatus(); return }
-                inspection = try await host.inspect()
+                if facts.appleSilicon { inspection = try await host.inspect() }
             }
-            var search = ReleaseSearch.unreachable(""), t2 = false
-            do {
-                let releases = try await host.releases()
-                search = inspection?.boardSlug.map { ReleaseSearch(releases: releases, board: $0) }
-                    ?? ReleaseSearch(releases: releases, board: "generic")
-                t2 = ReleaseSearch.hasT2Image(releases)
-            } catch {
-                search = .unreachable(error.localizedDescription)
+            var search = ReleaseSearch.intel(.generic)
+            if facts.appleSilicon || facts.hasT2 {
+                do {
+                    let releases = try await host.releases()
+                    search = facts.hasT2 ? ReleaseSearch(t2: releases)
+                        : ReleaseSearch(releases: releases, board: inspection?.boardSlug ?? "generic")
+                } catch {
+                    search = .unreachable(error.localizedDescription)
+                }
             }
-            let result = PreflightReport(facts: facts, inspection: inspection, layout: setup?.layout, search: search,
-                                         t2ImagePublished: t2)
+            let result = PreflightReport(facts: facts, inspection: inspection, layout: setup?.layout, search: search)
             report = result
             if let limits = result.limits { size = limits.suggested }
         } catch {
@@ -133,6 +137,8 @@ final class AppModel: ObservableObject {
         plan = nil
         planProblem = nil
         page = .review
+        // The plan is about Apple's startup files. Setup on an Intel Mac checks the size itself.
+        guard !isIntel else { return }
         let size = size
         Task {
             do {
@@ -148,9 +154,10 @@ final class AppModel: ObservableObject {
 
     // MARK: Install
 
+    var canPrepare: Bool { agreed && (isIntel ? report?.image != nil : plan?.valid == true) }
+
     func install() {
-        guard let report, let release = report.release, let board = report.inspection?.boardSlug,
-              let layout = report.layout, plan?.valid == true, !isFixture else { return }
+        guard let report, let layout = report.layout, canPrepare, !isFixture else { return }
         page = .progress
         progressProblem = nil
         isCancelling = false
@@ -160,25 +167,13 @@ final class AppModel: ObservableObject {
         work = Task {
             defer { keepAwake(false); setBusy(false) }
             do {
-                if prepared == nil {
-                    preparation = nil
-                    prepared = try await Preparation(tools: tools, folder: folder).run(release, board: board) { progress in
-                        Task { @MainActor in self.preparation = progress }
-                    }
-                }
-                guard let files = prepared else { return }
+                var request = AdminSession.Request()
+                try await prepare(report, &request)
                 let pipe = try PasswordPipe(folder: folder)
                 self.pipe = pipe
                 let cancel = folder.appending(path: "cancel")
                 try? FileManager.default.removeItem(at: cancel)
-                var request = AdminSession.Request()
                 request.layout = layout.partitions.map(AdminSession.LayoutEntry.init)
-                request.sizeGib = SpaceLimits.engineSize(size)
-                request.rootfs = files.rootfs.path
-                request.bundle = files.bundle.path
-                request.bundleSha256 = files.bundleDigest
-                request.stub = files.stub.path
-                request.firmware = files.firmware.path
                 request.cancel = cancel.path
                 request.answers = pipe.path
                 stage = .permission
@@ -213,12 +208,41 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Downloads what this Mac needs, unless a verified copy is still here.
+    private func prepare(_ report: PreflightReport, _ request: inout AdminSession.Request) async throws {
+        let preparation = Preparation(tools: tools, folder: folder)
+        let show: @Sendable (Preparation.Progress) -> Void = { progress in
+            Task { @MainActor in self.preparation = progress }
+        }
+        if let image = report.image {
+            if preparedImage == nil {
+                self.preparation = nil
+                preparedImage = try await preparation.run(image, progress: show)
+            }
+            request.sizeBytes = SpaceLimits.bytes(size)
+            request.image = preparedImage?.image.path
+            request.imageSha256 = preparedImage?.digest
+            request.t2 = image.isT2
+        } else if let release = report.release, let board = report.inspection?.boardSlug {
+            if prepared == nil {
+                self.preparation = nil
+                prepared = try await preparation.run(release, board: board, progress: show)
+            }
+            request.sizeGib = SpaceLimits.engineSize(size)
+            request.rootfs = prepared?.rootfs.path
+            request.bundle = prepared?.bundle.path
+            request.bundleSha256 = prepared?.bundleDigest
+            request.stub = prepared?.stub.path
+            request.firmware = prepared?.firmware.path
+        }
+    }
+
     private nonisolated func receive(_ event: AdminSession.Event) {
         Task { @MainActor in
             switch event {
             case .checking: stage = .checking
             case .committed: setBusy(true); stage = .changing; step = 1
-            case .step(let number): step = [1: 1, 2: 2, 3: 2, 4: 3, 5: 4][number] ?? step
+            case .step(let number): step = isIntel ? number : [1: 1, 2: 2, 3: 2, 4: 3, 5: 4][number] ?? step
             case .password: asksForPassword = true
             }
         }
@@ -279,13 +303,20 @@ final class AppModel: ObservableObject {
 
     private func refresh() async throws {
         let setup = try await host.report()
-        situation = Situation(record: setup.state, running: setup.running, started: host.startTime)
+        situation = Situation(setup, appleSilicon: !isIntel, started: host.startTime)
     }
 
     func undo(confirmed: Bool) {
         perform("undo", confirmed: confirmed, prompt: "FinnOS Installer wants to remove the FinnOS partitions and give the space back to macOS.") {
             self.removeDownloads()
             await self.check()
+        }
+    }
+
+    func finish() {
+        perform("finish", confirmed: false, prompt: "FinnOS Installer wants to remove the temporary setup files and give their space back to macOS.") {
+            try await self.refresh()
+            self.showStatus()
         }
     }
 
@@ -313,6 +344,7 @@ final class AppModel: ObservableObject {
                 request.answers = pipe.path
                 let outcome = try await admin.run(action, request, prompt: prompt, onEvent: { self.receive($0) })
                 if outcome.cancelled == true { return }
+                if outcome.unconfirmed == true { situation = .unconfirmed; return }
                 guard outcome.ok else { throw InstallerError(outcome.message ?? "Setup did not say why.") }
                 try await next()
             } catch {
@@ -323,24 +355,27 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func shutDown() {
+    func shutDown() { ask(for: kAEShowShutdownDialog, "Shut Down") }
+    func restart() { ask(for: kAEShowRestartDialog, "Restart") }
+
+    private func ask(for dialog: OSType, _ name: String) {
         // The standard dialog, so nothing closes without the person agreeing.
         let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.loginwindow")
         let event = NSAppleEventDescriptor(
-            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEShowShutdownDialog), targetDescriptor: target,
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(dialog), targetDescriptor: target,
             returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         do {
             try event.sendEvent(options: .noReply, timeout: 10)
         } catch {
-            statusProblem = Problem(title: "The Mac could not be shut down",
-                                    message: "Choose Apple menu > Shut Down. \(error.localizedDescription)")
+            statusProblem = Problem(title: "That did not work",
+                                    message: "Choose Apple menu > \(name). \(error.localizedDescription)")
         }
     }
 
     var log: URL { AdminSession.data.appending(path: "install.log") }
 
     private func removeDownloads() {
-        prepared = nil
+        (prepared, preparedImage) = (nil, nil)
         try? FileManager.default.removeItem(at: folder)
     }
 

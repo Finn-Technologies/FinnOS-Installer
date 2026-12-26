@@ -8,13 +8,14 @@ extension MacFacts {
         sysctlbyname("machdep.cpu.brand_string", &brand, &size, nil, 0)
         let silicon = flag("hw.optional.arm64")
         let version = ProcessInfo.processInfo.operatingSystemVersion
+        let bridge = silicon ? "" : await bridge()
         return MacFacts(
             appleSilicon: silicon, processor: String(cString: brand),
-            hasT2: silicon ? false : await hasT2(), memory: Int64(ProcessInfo.processInfo.physicalMemory),
+            hasT2: bridge.contains("T2"), memory: Int64(ProcessInfo.processInfo.physicalMemory),
             macOSVersion: "\(version.majorVersion).\(version.minorVersion)" + (version.patchVersion > 0 ? ".\(version.patchVersion)" : ""),
             hasTools: await hasTools(), onBattery: IOPSGetProvidingPowerSourceType(nil).map {
                 $0.takeUnretainedValue() as String == kIOPSBatteryPowerValue
-            } ?? false)
+            } ?? false, startupSecurity: StartupSecurity(profile: bridge))
     }
 
     public static var startTime: Date {
@@ -38,8 +39,8 @@ extension MacFacts {
         return true
     }
 
-    private static func hasT2() async -> Bool {
-        let bridge = try? await Command.run("/usr/sbin/system_profiler", ["SPiBridgeDataType", "-json"])
-        return bridge.map { String(decoding: $0.output, as: UTF8.self).contains("T2") } ?? false
+    private static func bridge() async -> String {
+        let result = try? await Command.run("/usr/sbin/system_profiler", ["SPiBridgeDataType"], environment: ["LANG": "C"])
+        return result.map { String(decoding: $0.output, as: UTF8.self) } ?? ""
     }
 }

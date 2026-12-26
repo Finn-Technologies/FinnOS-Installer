@@ -157,10 +157,23 @@ public struct SetupRecord: Decodable, Sendable {
     public let phase: Phase
     public let message: String?
     public let staged: Double?
+    public let finished: Bool?
+}
+
+/// What setup reported after the restart. Intel Macs only.
+public struct HandoffResult: Decodable, Equatable, Sendable {
+    public let status: String
+    public let message: String
+    public let warning: String
+
+    public init(status: String, message: String, warning: String) {
+        (self.status, self.message, self.warning) = (status, message, warning)
+    }
 }
 
 public struct SetupReport: Decodable, Sendable {
     public let state: SetupRecord?
+    public let result: HandoffResult?
     public let running: Bool
     public let layout: DiskLayout
     public let log: String
@@ -169,6 +182,22 @@ public struct SetupReport: Decodable, Sendable {
 public enum Situation: Equatable, Sendable {
     case notStarted, running, waitingForRestart, unconfirmed, installed, interrupted
     case failed(String)
+    /// Setup reported success on an Intel Mac. The setup partition is still there.
+    case unfinished(warning: String)
+
+    public init(_ report: SetupReport?, appleSilicon: Bool, started: Date) {
+        if !appleSilicon, let record = report?.state, record.phase == .staged || record.phase == .installed,
+           report?.running == false {
+            switch report?.result?.status {
+            case _ where record.phase == .installed: self = record.finished == true ? .installed : .unfinished(warning: "")
+            case "success": self = .unfinished(warning: report?.result?.warning ?? "")
+            case "failed": self = .failed(report?.result?.message ?? "")
+            default: self = .waitingForRestart
+            }
+            return
+        }
+        self.init(record: report?.state, running: report?.running ?? false, started: started)
+    }
 
     public init(record: SetupRecord?, running: Bool, started: Date) {
         guard !running else { self = .running; return }

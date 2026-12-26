@@ -17,6 +17,8 @@ public struct AdminSession: Sendable {
         public let changed: Bool?
         public let cancelled: Bool?
         public let message: String?
+        /// FinnOS may work, so removing it needs a yes first.
+        public var unconfirmed: Bool?
     }
 
     public struct Request: Encodable, Sendable {
@@ -27,6 +29,10 @@ public struct AdminSession: Sendable {
         public var bundle: String?
         public var bundleSha256: String?
         public var stub: String?
+        public var sizeBytes: Int64?
+        public var image: String?
+        public var imageSha256: String?
+        public var t2: Bool?
         public var firmware: String?
         public var cancel: String?
         public var answers: String?

@@ -131,7 +131,9 @@ backup_boot_files() {
     local need free
     mkdir -p "$ESP_MNT" "$ESP_COPY"
     mount -t vfat -o ro "$ESP" "$ESP_MNT" || fail "The boot partition cannot be read."
+    # A Mac starts macOS from its APFS container and can leave this partition empty.
     [ -n "$(find "$ESP_MNT/EFI" -iname '*.efi' -print -quit 2>/dev/null)" ] ||
+        grep -qixF "$APFS_TYPE" <(lsblk -nro PARTTYPE "$DISK") ||
         fail "The boot partition has no startup files of another system. Nothing was written."
     [ ! -e "$ESP_MNT/EFI/FinnOS" ] || fail "FinnOS boot files already exist on this PC."
     # Some Linux systems keep their kernels here, so this can be hundreds of megabytes.
@@ -143,6 +145,8 @@ backup_boot_files() {
         fail "The boot partition could not be backed up. Nothing was written."
     cp -r --preserve=timestamps "$ESP_MNT/." "$ESP_COPY/" && boot_files_match ||
         fail "The boot partition could not be backed up. Nothing was written."
+    # On a Mac this folder can be missing. FinnOS adds it for its own files.
+    [ -e "$ESP_MNT/EFI" ] || mkdir "$ESP_COPY/EFI"
     log "backed up the boot partition: $(find "$ESP_COPY" -type f | wc -l) files, $need MB"
     find_systems
     umount "$ESP_MNT" || fail "The boot partition is busy."
@@ -154,6 +158,9 @@ boot_files_match() {
     changes="$(LC_ALL=C diff -rq "$ESP_COPY" "$ESP_MNT" 2>&1)"
     rc=$?
     changes="$(grep -vxiF "Only in $ESP_MNT/EFI: FinnOS" <<<"$changes")"
+    if [ -n "$(find "$ESP_COPY/EFI" -maxdepth 0 -empty 2>/dev/null)" ]; then
+        changes="$(grep -vxF "Only in $ESP_COPY: EFI" <<<"$changes")"
+    fi
     [ -z "$changes" ] || log "$changes"
     [ "$rc" -le 1 ] && [ -z "$changes" ]
 }
@@ -406,7 +413,7 @@ find_systems() {
         fi
     done
     add_fallback "Default startup file" "$ESP" "$ESP_MNT" "$id"
-    if lsblk -nro PARTTYPE | grep -qixF "$APFS_TYPE"; then
+    if grep -qixF "$APFS_TYPE" <(lsblk -nro PARTTYPE); then
         warn "macOS is not in the FinnOS boot menu. Hold Option while the Mac starts to choose it."
     fi
 }
@@ -448,7 +455,8 @@ skip_list() { # <FinnOS root>
             linux)
                 mapfile -t boot < <(arch-chroot "$1" linux-boot-prober "$device" 2>>"$LOG" | cut -d: -f2 | grep '^/dev/' | sort -u)
                 if is_known "$device" "${boot[@]}"; then printf '%s ' "$(blkid -p -s UUID -o value "$device")"; fi ;;
-            chain) printf '%s ' "$(blkid -p -s UUID -o value "$device")" ;;
+            # GRUB writes entries for macOS that cannot start it.
+            chain|macosx) printf '%s ' "$(blkid -p -s UUID -o value "$device")" ;;
         esac
     done
 }
@@ -558,6 +566,12 @@ run_installer() {
     [ "${PIPESTATUS[0]}" = 0 ] && grep -q '^FINN_INSTALL_COMPLETE' "$LOG"
 }
 
+# On a Mac the user starts setup by hand, so it can be started again by mistake.
+# The first result stands. A second run would report a working FinnOS as failed.
+already_ran() {
+    grep -qE '^status=(success|failed)' "$HERE/result.txt" 2>/dev/null
+}
+
 main() {
     mkdir -p "$WORK"
     : >"$LOG"
@@ -568,8 +582,14 @@ main() {
     fi
     printf '\033[2J\033[H' >"$SCREEN" 2>/dev/null
     screen ""
+    if already_ran; then
+        screen "  Setup has already run. Open FinnOS Installer in the system you"
+        screen "  started from to continue. Restarting."
+        finish 10
+        exit 0
+    fi
     screen "  Installing FinnOS next to your other systems"
-    screen "  Keep the PC plugged in and switched on."
+    screen "  Keep the computer plugged in and switched on."
     screen ""
     read_plan
     find_target
