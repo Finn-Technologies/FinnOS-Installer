@@ -1,0 +1,29 @@
+# Maintainer: Finn Technologies <noreply@github.com>
+pkgname=finnos-installer
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Install FinnOS next to this system'
+arch=(x86_64)
+url='https://github.com/Finn-Technologies/FinnOS-Installer'
+license=(MIT)
+depends=(btrfs-progs dosfstools e2fsprogs efibootmgr gtk4 hicolor-icon-theme libadwaita polkit python python-gobject
+  systemd util-linux)
+optdepends=('pyside6: app for KDE Plasma and LXQt'
+  'kirigami: app for KDE Plasma and LXQt'
+  'kirigami-addons: app for KDE Plasma and LXQt'
+  'qqc2-desktop-style: app for KDE Plasma and LXQt')
+makedepends=(make)
+options=(!debug !strip)
+# packaging/build.sh makes this file from the repository.
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=(SKIP)
+
+check() {
+  make -C "$pkgname-$pkgver/linux" check
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make -C linux install DESTDIR="$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

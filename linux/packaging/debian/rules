@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+%:
+	dh $@ --sourcedirectory=linux
+
+override_dh_auto_build:
+
+override_dh_auto_test:
+	$(MAKE) -C linux check
+
+override_dh_auto_install:
+	$(MAKE) -C linux install DESTDIR=$(CURDIR)/debian/finnos-installer

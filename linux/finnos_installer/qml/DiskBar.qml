@@ -4,19 +4,23 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import "."
 
-Item {
+ColumnLayout {
     id: bar
+
+    spacing: Kirigami.Units.largeSpacing
 
     readonly property var parts: installer.use.parts
     readonly property var widths: installer.widths(parts.map(part => part.size), width)
 
+    readonly property var isNarrow: parts.map((part, index) => part.kind !== "small" && widths[index] < installer.labelWidth)
+
     Layout.fillWidth: true
-    implicitHeight: installer.barHeight
     Accessible.role: Accessible.Graphic
     Accessible.name: installer.use.summary
 
     Row {
         spacing: installer.barGap
+        Layout.preferredHeight: installer.barHeight
         Repeater {
             model: bar.parts.length
             Rectangle {
@@ -28,7 +32,7 @@ Item {
                 readonly property color ink: chosen ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
 
                 width: bar.widths[index] ?? 0
-                height: bar.height
+                height: installer.barHeight
                 radius: Kirigami.Units.cornerRadius
                 color: chosen ? Kirigami.Theme.highlightColor
                     : part.kind === "free" ? "transparent"
@@ -75,7 +79,38 @@ Item {
                 HoverHandler { id: hover }
                 QQC2.ToolTip.visible: hover.hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                QQC2.ToolTip.text: `${part.name}: ${part.text}`
+                QQC2.ToolTip.text: `${segment.part.name}: ${segment.part.text}`
+            }
+        }
+    }
+
+    // Names the parts that are too narrow for their own text.
+    Flow {
+        id: legend
+        spacing: Kirigami.Units.gridUnit
+        visible: bar.isNarrow.includes(true)
+        Layout.fillWidth: true
+        Repeater {
+            model: bar.parts.length
+            RowLayout {
+                id: key
+                required property int index
+                readonly property var part: bar.parts[index] ?? ({ kind: "small", name: "", text: "" })
+                visible: bar.isNarrow[index] ?? false
+                spacing: Kirigami.Units.smallSpacing
+                Rectangle {
+                    implicitWidth: Kirigami.Units.iconSizes.small
+                    implicitHeight: Kirigami.Units.iconSizes.small
+                    radius: Kirigami.Units.cornerRadius
+                    color: key.part.kind === "finnos" ? Kirigami.Theme.highlightColor
+                        : key.part.kind === "free" ? "transparent" : Qt.alpha(Kirigami.Theme.textColor, 0.1)
+                    border.width: key.part.kind === "finnos" ? 0 : 1
+                    border.color: Qt.alpha(Kirigami.Theme.textColor, 0.2)
+                }
+                QQC2.Label {
+                    text: `${key.part.name} ${key.part.text}`
+                    font: Kirigami.Theme.smallFont
+                }
             }
         }
     }

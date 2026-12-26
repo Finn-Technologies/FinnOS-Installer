@@ -10,6 +10,7 @@ from .model import (
     GIB,
     MIB,
     MINIMUM_FINNOS,
+    SYSTEM_RESERVE,
     Cancelled,
     Check,
     Choice,
@@ -22,7 +23,6 @@ from .model import (
     Source,
     State,
     Step,
-    SYSTEM_RESERVE,
     limits_for,
 )
 
@@ -59,11 +59,7 @@ STATES = {
 
 
 def _checks(system: str, ready: bool) -> list[Check]:
-    secure_boot = (
-        "Off"
-        if ready
-        else "FinnOS is not signed for Secure Boot yet. Turn Secure Boot off in the firmware settings."
-    )
+    secure_boot = "Off" if ready else "FinnOS is not signed for Secure Boot yet. Turn Secure Boot off in the firmware settings."
     power = "Plugged in" if ready else f"{system} does not report that this PC is plugged in. Plug it in before you continue."
     return [
         Check("processor", "Processor", "64-bit Intel or AMD", True),

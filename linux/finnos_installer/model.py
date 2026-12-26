@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum, IntEnum
+from enum import IntEnum, StrEnum
 from typing import Any, Protocol
 
 MIB = 1 << 20
@@ -35,7 +35,7 @@ class Check:
     firmware_help: bool = False
 
 
-class PartKind(str, Enum):
+class PartKind(StrEnum):
     SYSTEM = "system"
     OTHER_SYSTEM = "other"
     DATA = "data"
@@ -146,7 +146,7 @@ class Choice:
         return max(0, self.size - self.source.extra) if self.source.shrinks else 0
 
 
-class State(str, Enum):
+class State(StrEnum):
     NOT_STARTED = "not-started"
     RESTART = "restart"
     INSTALLED = "installed"

@@ -50,10 +50,11 @@ CSS = """
 .notice.warning { background-color: color-mix(in srgb, var(--warning-bg-color) 14%, var(--card-bg-color)); }
 .notice.error { background-color: color-mix(in srgb, var(--error-bg-color) 14%, var(--card-bg-color)); }
 .disk-part { border-radius: 8px; }
-.disk-part.system, .disk-part.other { background-color: color-mix(in srgb, currentColor 10%, transparent); }
+.disk-part.system, .disk-part.other, .disk-part.data { background-color: color-mix(in srgb, currentColor 10%, transparent); }
 .disk-part.finnos { background-color: var(--accent-bg-color); color: var(--accent-fg-color); }
 .disk-part.small { background-color: color-mix(in srgb, currentColor 30%, transparent); }
 .disk-part.free { border: 1px dashed color-mix(in srgb, currentColor 35%, transparent); }
+.legend .disk-part { border-radius: 4px; min-width: 14px; min-height: 14px; }
 .footer { padding: 12px 24px; }
 .footer button { min-width: 110px; }
 .status-icon { -gtk-icon-size: 64px; }
@@ -121,16 +122,24 @@ class NoticeBox(Gtk.Box):
 
 
 class DiskBar(Gtk.Widget):
+    """The disk in proportion. `legend` names the parts that are too narrow for their own text."""
+
     __gtype_name__ = "FinnDiskBar"
 
     def __init__(self) -> None:
         super().__init__(accessible_role=Gtk.AccessibleRole.IMG, hexpand=True)
         self.parts: list[tuple[int, Gtk.Widget, Gtk.Widget | None]] = []
+        self.legend = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE, column_spacing=18, max_children_per_line=6, css_classes=["legend"], visible=False
+        )
+        self.keys: list[Gtk.Widget] = []
 
     def show_use(self, use: content.SpaceUse) -> None:
         for _, box, _ in self.parts:
             box.unparent()
         self.parts = []
+        self.legend.remove_all()
+        self.keys = []
         for part in use.parts:
             box = Gtk.Box(css_classes=["disk-part", part.kind.value], overflow=Gtk.Overflow.HIDDEN)
             text = f"{part.name}: {content.size(part.size)}"
@@ -145,6 +154,12 @@ class DiskBar(Gtk.Widget):
                 lines.append(Gtk.Label(label=content.size(part.size), xalign=0, ellipsize=3, css_classes=["caption"]))
                 words.append(lines)
                 box.append(words)
+            key = Gtk.Box(spacing=8)
+            key.append(Gtk.Box(css_classes=["disk-part", part.kind.value], valign=Gtk.Align.CENTER))
+            key.append(Gtk.Label(label=f"{part.name} {content.size(part.size)}", css_classes=["caption"]))
+            child = Gtk.FlowBoxChild(child=key, visible=False, focusable=False)
+            self.legend.append(child)
+            self.keys.append(child)
             box.set_parent(self)
             self.parts.append((part.size, box, words))
         self.update_property([Gtk.AccessibleProperty.LABEL], [use.summary])
@@ -158,6 +173,11 @@ class DiskBar(Gtk.Widget):
 
     def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
         shares = diskbar.widths([size for size, _, _ in self.parts], width)
+        narrow = [
+            words is not None and share < diskbar.LABEL_WIDTH for share, (_, _, words) in zip(shares, self.parts, strict=True)
+        ]
+        # A widget cannot change others while it is laid out.
+        GLib.idle_add(self.update_legend, narrow)
         x = 0.0
         for share, (_, box, words) in zip(shares, self.parts, strict=True):
             if words:
@@ -175,6 +195,12 @@ class DiskBar(Gtk.Widget):
             box.unparent()
         self.parts = []
         Gtk.Widget.do_dispose(self)
+
+    def update_legend(self, narrow: list[bool]) -> None:
+        if len(narrow) == len(self.keys):
+            for key, show in zip(self.keys, narrow, strict=True):
+                key.set_visible(show)
+            self.legend.set_visible(any(narrow))
 
 
 class Page(Gtk.Box):
@@ -295,6 +321,7 @@ class SpacePage(Page):
         inside.append(name)
         self.bar = DiskBar()
         inside.append(self.bar)
+        inside.append(self.bar.legend)
         card.append(inside)
         self.body.append(card)
 
@@ -518,9 +545,7 @@ class Window(Adw.ApplicationWindow):
         self.page: Page | None = None
         self.name = ""
         keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.GLOBAL)
-        keys.add_shortcut(
-            Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("<Alt>Left"), Gtk.CallbackAction.new(self.on_back))
-        )
+        keys.add_shortcut(Gtk.Shortcut.new(Gtk.ShortcutTrigger.parse_string("<Alt>Left"), Gtk.CallbackAction.new(self.on_back)))
         self.add_controller(keys)
         self.connect("close-request", lambda _: not self.flow.may_close())
 
@@ -541,7 +566,7 @@ class Window(Adw.ApplicationWindow):
         self.stack.set_transition_type(kind if old else Gtk.StackTransitionType.NONE)
         self.stack.set_visible_child(self.page)
         if old:
-            GLib.timeout_add(400, lambda: self.stack.remove(old) and False)
+            GLib.timeout_add(400, self.stack.remove, old)
         self.page.focus()
 
     def show_use(self, use: content.SpaceUse) -> None:
@@ -565,7 +590,7 @@ class Window(Adw.ApplicationWindow):
         dialog.present(self)
 
     def post(self, action: Callable[[], None]) -> None:
-        GLib.idle_add(lambda: action() and False)
+        GLib.idle_add(lambda: bool(action()) and False)
 
 
 def run(backend: Backend, system_name: str, start: Callable[[Flow], None]) -> int:

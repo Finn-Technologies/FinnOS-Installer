@@ -60,7 +60,7 @@ def mount_points(device: str) -> list[str]:
 @contextlib.contextmanager
 def mounted(device: str | Path, *options: str, write: bool = False, kind: str = "vfat") -> Iterator[Path]:
     """Mounts a partition for a moment, or uses the place where the system has it mounted already."""
-    for number, folder, point, source, flags in mounts():
+    for _, folder, point, source, flags in mounts():
         same = source.startswith("/") and os.path.realpath(source) == os.path.realpath(device)
         if same and folder == "/" and ("rw" in flags or not write):
             yield Path(point)

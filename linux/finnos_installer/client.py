@@ -71,7 +71,9 @@ class Client:
             return last["result"]
         if code == NOT_ALLOWED:
             raise SetupError("This app did not get permission to change the disk. Nothing was changed.")
-        raise SetupError("The part of this app that works on the disk stopped unexpectedly. Open the app again to see what is left to do.")
+        raise SetupError(
+            "The part of this app that works on the disk stopped unexpectedly. Open the app again to see what is left to do."
+        )
 
     @staticmethod
     def _cancel(helper: subprocess.Popen, cancel: threading.Event, ended: threading.Event) -> None:

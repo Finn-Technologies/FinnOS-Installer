@@ -205,9 +205,7 @@ class Flow:
 
     def secondary(self) -> None:
         if self.situation_now.state is State.UNCONFIRMED:
-            self.window.ask(
-                content.remove_question(self.system), lambda: self._act(lambda: self.backend.undo(True), self.check)
-            )
+            self.window.ask(content.remove_question(self.system), lambda: self._act(lambda: self.backend.undo(True), self.check))
         else:
             self._act(lambda: self.backend.undo(False), self.check)
 

@@ -11,6 +11,7 @@ import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
 from ..model import MIB, SetupError
@@ -118,7 +119,7 @@ def read(path: str) -> Disk:
             )
         )
     partitions.sort(key=lambda part: part.offset)
-    if any(before.end > after.offset for before, after in zip(partitions, partitions[1:])):
+    if any(before.end > after.offset for before, after in pairwise(partitions)):
         raise SetupError("Partitions on this disk overlap.")
     if len({part.id for part in partitions}) != len(partitions):
         raise SetupError("Two partitions on this disk have the same identifier.")
@@ -193,7 +194,9 @@ def _sfdisk(disk: Disk, *options: str, text: str | None = None) -> None:
 def create(disk: Disk, part: Partition, name: str) -> Disk:
     if not any(area.offset <= part.offset and part.end <= area.end for area in disk.areas):
         raise SetupError(CHANGED)
-    fields = f'start={part.offset // disk.sector}, size={part.size // disk.sector}, type={part.type}, uuid={part.id}, name="{name}"\n'
+    fields = (
+        f'start={part.offset // disk.sector}, size={part.size // disk.sector}, type={part.type}, uuid={part.id}, name="{name}"\n'
+    )
 
     def write() -> None:
         _sfdisk(disk, "-N", str(part.number), disk.path, text=fields)

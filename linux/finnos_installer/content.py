@@ -9,7 +9,7 @@ from .model import GIB, MIB, SETUP_SIZE, Choice, Part, PartKind, Report, Situati
 
 
 def size(value: int) -> str:
-    if value >= GIB:
+    if value >= GIB or value == 0:
         return f"{value / GIB:.1f}".removesuffix(".0") + " GB"
     return f"{value / MIB:.0f} MB"
 
@@ -126,7 +126,10 @@ class SpaceUse:
 def _source_row(report: Report, source: Source, selected: bool) -> SourceRow:
     if source.shrinks:
         part = report.system_part
-        detail = source.problem or f"{size(source.free)} free. Its {source.filesystem} file system can shrink while {report.system} runs."
+        detail = (
+            source.problem
+            or f"{size(source.free)} free. Its {source.filesystem} file system can shrink while {report.system} runs."
+        )
         if source.extra and not source.problem:
             detail += f" The {size(source.extra)} of unallocated space after it is used first."
         return SourceRow(f"Shrink {report.system}", detail, part.icon, source.usable, selected)
@@ -232,7 +235,8 @@ def review_view(report: Report, choice: Choice) -> ReviewView:
         Row(
             "download",
             "FinnOS",
-            f"Version {release.VERSION} is downloaded ({size(release.SIZE)}) and installed in its own {size(choice.size)} partition.",
+            f"Version {release.VERSION} is downloaded ({size(release.SIZE)}) "
+            f"and installed in its own {size(choice.size)} partition.",
         ),
         Row(
             "startup",
@@ -319,8 +323,7 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
             view = StatusView(
                 "success",
                 "FinnOS is installed",
-                f"Choose FinnOS or {system} each time the PC starts. Finish removes the temporary setup files "
-                f"and {finish_gives}.",
+                f"Choose FinnOS or {system} each time the PC starts. Finish removes the temporary setup files and {finish_gives}.",
                 "Finish",
             )
             if situation.message:
@@ -370,8 +373,7 @@ class Question:
 def remove_question(system: str) -> Question:
     return Question(
         "Remove FinnOS?",
-        "FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. "
-        f"{system} stays as it is.",
+        f"FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. {system} stays as it is.",
         "Remove",
         destructive=True,
     )

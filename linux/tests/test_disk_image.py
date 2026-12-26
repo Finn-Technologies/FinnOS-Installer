@@ -1,6 +1,6 @@
 """Runs the engine on a disk image with several systems. Needs root, and only touches its own image.
 
-    sudo FINNOS_DISK_TESTS=1 python3 -m unittest tests.test_disk_image
+Run it with `sudo make disk-test`.
 """
 
 import hashlib
@@ -291,10 +291,9 @@ class BtrfsImage(DiskImage):
         ]
         for target in targets:
             with self.subTest(target), self.assertRaisesRegex(SetupError, "broken. The changes were undone"):
-                real = disks.resize
                 calls = []
 
-                def fail(*words, calls=calls, target=target):
+                def fail(*words, calls=calls, target=target, real=disks.resize):
                     calls.append(words)
                     if target.endswith("resize") and len(calls) > 1:
                         return real(*words)
@@ -385,7 +384,12 @@ class BtrfsImage(DiskImage):
         self.assert_undone()
 
     def test_encrypted_and_managed_partitions_are_refused(self):
-        for kind, text in {"crypto_LUKS": "LUKS", "BitLocker": "BitLocker", "LVM2_member": "LVM", "linux_raid_member": "RAID"}.items():
+        for kind, text in {
+            "crypto_LUKS": "LUKS",
+            "BitLocker": "BitLocker",
+            "LVM2_member": "LVM",
+            "linux_raid_member": "RAID",
+        }.items():
             real = probe.content
 
             def fake(device, kind=kind, real=real):
