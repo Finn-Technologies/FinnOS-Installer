@@ -5,10 +5,6 @@ import org.kde.kirigami as Kirigami
 Kirigami.InlineMessage {
     property var notice: null
 
-    function plain(text) {
-        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
-    }
-
     visible: !!notice
     Layout.fillWidth: true
     type: ({
@@ -16,5 +12,6 @@ Kirigami.InlineMessage {
         warning: Kirigami.MessageType.Warning,
         error: Kirigami.MessageType.Error
     })[notice?.kind] ?? Kirigami.MessageType.Information
-    text: !notice ? "" : `<b>${plain(notice.title)}</b>` + (notice.text ? `<br/>${plain(notice.text)}` : "")
+    // Plain text, because screen readers would read the markup of rich text.
+    text: notice ? [notice.title, notice.text].filter(Boolean).join("\n") : ""
 }

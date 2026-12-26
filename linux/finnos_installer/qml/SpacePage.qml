@@ -76,7 +76,8 @@ InstallerPage {
                 value: installer.use.gigabytes
                 onMoved: installer.chooseSize(Math.round(value))
                 Accessible.name: "Space for FinnOS in gigabytes"
-                Kirigami.StyleHints.tickMarkStepSize: -1
+                // Breeze draws a tick for each step, which is a solid line with hundreds of them.
+                Component.onCompleted: if (background && "activeControl" in background) background.activeControl = ""
             }
             QQC2.SpinBox {
                 from: page.view.minimum
