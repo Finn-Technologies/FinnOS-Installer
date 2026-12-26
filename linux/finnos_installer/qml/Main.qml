@@ -112,7 +112,10 @@ Kirigami.AbstractApplicationWindow {
         onRejected: installer.answer(false)
         onOpened: {
             const cancel = standardButton(Kirigami.Dialog.Cancel)
-            if (cancel) cancel.forceActiveFocus()
+            if (!cancel) return
+            // Screen readers only read the title of the dialog and the button that has the focus.
+            cancel.Accessible.description = question.text
+            cancel.forceActiveFocus()
         }
     }
 }

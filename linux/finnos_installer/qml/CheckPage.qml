@@ -44,6 +44,7 @@ InstallerPage {
                     visible: modelData.firmware_help
                     text: "Restart to firmware settings"
                     icon.name: "system-reboot"
+                    Accessible.description: modelData.detail
                     onClicked: installer.restartToFirmware()
                 }
             }
