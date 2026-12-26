@@ -5,7 +5,7 @@ import org.kde.kirigami as Kirigami
 
 InstallerPage {
     id: page
-    main: cancel
+    main: view.problem ? again : cancel
     hasButtons: view.can_cancel || !!view.problem
 
     PageTitle { title: page.view.title; detail: page.view.detail }
@@ -46,6 +46,7 @@ InstallerPage {
             }
         },
         MainButton {
+            id: again
             text: "Start again"
             visible: !!page.view.problem
             onClicked: installer.check()

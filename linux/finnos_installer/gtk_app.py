@@ -467,6 +467,7 @@ class ProgressPage(Page):
             self.rows.append(make_row(row))
         self.cancel.set_visible(view.can_cancel)
         self.again.set_visible(view.problem is not None)
+        self.primary = self.again if view.problem else self.cancel
         if view.problem:
             self.pulse(False)
 

@@ -159,6 +159,9 @@ def run(backend: Backend, system_name: str, start: Callable[[Flow], None]) -> in
     # Plasma sets this style itself. LXQt and others do not, and would get plain Qt Quick controls.
     if "QT_QUICK_CONTROLS_STYLE" not in os.environ:
         QQuickStyle.setStyle("org.kde.desktop")
+    # Qt only compares file dates to find outdated pages in its cache. Packages set those to a
+    # fixed date, so after an update it would mix old and new pages, and crash.
+    os.environ.setdefault("QML_DISK_CACHE", "aot")
     app = QApplication(sys.argv[:1])
     app.setApplicationName("finnos-installer")
     app.setApplicationDisplayName(APP_NAME)

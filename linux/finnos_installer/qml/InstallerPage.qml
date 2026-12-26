@@ -16,7 +16,9 @@ QQC2.Page {
     onViewChanged: Qt.callLater(focusMain)
 
     function focusMain() {
-        if (page.visible && main?.enabled && !page.contentItem.activeFocus) main.forceActiveFocus()
+        // Focus falls back to the scroll area when the button that had it disappears.
+        const inUse = scroll.activeFocus && ![scroll, scroll.contentItem].includes(page.Window.activeFocusItem)
+        if (page.visible && main?.enabled && !inUse) main.forceActiveFocus()
     }
 
     background: Rectangle {
