@@ -26,8 +26,11 @@ def run(*command: str | Path, text: str | None = None, allowed: tuple[int, ...] 
         raise SetupError(f"The tool {words[0]} is missing. Install it, then try again.") from None
     log.info("%s: %s", " ".join(words), done.returncode)
     if done.returncode not in allowed:
-        lines = (done.stderr or done.stdout).strip().splitlines()
-        reason = lines[-1] if lines else f"it stopped with code {done.returncode}"
+        lines = [line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()]
+        log.info("%s", "\n".join(lines[-20:]))
+        # Some tools end with advice. The line with their own name has the reason.
+        own = [line for line in lines if line.startswith(f"{words[0]}: ")]
+        reason = (own or lines or [f"it stopped with code {done.returncode}"])[-1]
         raise SetupError(f"{words[0]} reported a problem: {reason}")
     return done.stdout
 

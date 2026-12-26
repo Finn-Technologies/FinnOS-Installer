@@ -65,6 +65,20 @@ def load_drivers() -> None:
         time.sleep(1)
 
 
+def kernel_messages() -> list[str]:
+    lines = []
+    with contextlib.suppress(OSError):
+        file = os.open("/dev/kmsg", os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            while True:
+                lines.append(os.read(file, 8192).decode(errors="replace").split("\n")[0].split(";", 1)[-1])
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(file)
+    return lines
+
+
 def is_powered() -> bool:
     """False only if the PC runs from a battery that is not at least half full."""
     batteries, plugged = [], False
@@ -107,6 +121,7 @@ def main() -> None:
         states = shrink.StateFile(partition(plan.esp))
         shrink.Shrink(plan, states, (APP / "finnos-setup.sh").read_text(), screen, is_powered).run()
         if states.state.phase == shrink.FAILED:
+            log.info("kernel: %s", "\n".join(kernel_messages()[-40:]))
             screen("FinnOS was not installed.")
             screen(states.state.message)
             screen(f"Restarting in 30 seconds. Open FinnOS Installer in {plan.system} to continue.")
