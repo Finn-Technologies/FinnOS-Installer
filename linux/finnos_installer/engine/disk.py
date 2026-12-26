@@ -6,6 +6,7 @@ back. An entry keeps its number for good, because boot loaders of other systems 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -136,8 +137,13 @@ def read(path: str) -> Disk:
 
 def find(id: str) -> Disk:
     """The disk with this identifier. A clone of it that is connected too makes the answer unclear."""
-    rows = [line.split() for line in run("lsblk", "-dnrpo", "PATH,PTUUID").splitlines()]
-    paths = [row[0] for row in rows if len(row) == 2 and row[1].lower() == id]
+    # Read from each disk, because lsblk repeats what udev noted earlier, or nothing without udev.
+    # An empty drive, such as a card reader, makes blkid fail with code 2.
+    paths = [
+        path
+        for path in run("lsblk", "-dnrpo", "PATH").split()
+        if run("blkid", "-p", "-s", "PTUUID", "-o", "value", path, allowed=(0, 2, 8)).strip().lower() == id
+    ]
     if len(paths) != 1:
         raise SetupError("The disk with FinnOS was not found." if not paths else "Two connected disks have the same identifier.")
     disk = read(paths[0])
@@ -217,13 +223,23 @@ def resize(disk: Disk, part: Partition, size: int) -> Disk:
     return _change(disk, [*others, changed], part.number, write)
 
 
+def _forget(disk: Disk, number: int) -> None:
+    # Desktop services look at new partitions for a moment.
+    for _ in range(50):
+        with contextlib.suppress(SetupError):
+            run("partx", "--delete", "--nr", str(number), disk.path)
+            return
+        time.sleep(0.2)
+    run("partx", "--delete", "--nr", str(number), disk.path)
+
+
 def delete(disk: Disk, part: Partition) -> Disk:
     if points := mount_points(disk.device(part)):
         raise SetupError(f"A FinnOS partition is open in {points[0]}. Close it and unmount it, then try again.")
 
     def write() -> None:
         # The kernel refuses to forget a partition that is in use, so it goes first.
-        run("partx", "--delete", "--nr", str(part.number), disk.path)
+        _forget(disk, part.number)
         _sfdisk(disk, "--delete", disk.path, str(part.number))
 
     return _change(disk, [other for other in disk.partitions if other != part], part.number, write)
