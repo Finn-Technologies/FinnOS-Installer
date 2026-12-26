@@ -126,9 +126,8 @@ class SpaceUse:
 def _source_row(report: Report, source: Source, selected: bool) -> SourceRow:
     if source.shrinks:
         part = report.system_part
-        detail = (
-            source.problem
-            or f"{size(source.free)} free. Its {source.filesystem} file system can shrink while {report.system} runs."
+        detail = source.problem or f"{size(source.free)} free. Its {source.filesystem} file system " + (
+            "shrinks during the restart." if source.offline else f"can shrink while {report.system} runs."
         )
         if source.extra and not source.problem:
             detail += f" The {size(source.extra)} of unallocated space after it is used first."
@@ -246,6 +245,23 @@ def review_view(report: Report, choice: Choice) -> ReviewView:
     ]
     if others := report.other_systems:
         rows.append(Row("other", join(others), "The partitions of other systems on this disk are not changed."))
+    if choice.shrinks_by and choice.source.offline:
+        rows.insert(
+            1,
+            Row(
+                "restart",
+                "During the restart",
+                f"The PC restarts more than once and makes {system} smaller before it installs FinnOS. "
+                f"{system} cannot start until that is done.",
+            ),
+        )
+        warning = Notice(
+            "warning",
+            "Back up your files and keep the PC plugged in",
+            f"Setup keeps {system} and your files, and continues by itself after a power cut. "
+            "A failing drive can still cause data loss.",
+        )
+        return ReviewView("Review the changes", "You can undo everything until FinnOS is installed.", rows, warning)
     return ReviewView(
         "Review the changes",
         "You can undo everything until FinnOS is installed.",
@@ -314,7 +330,10 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
             view = StatusView(
                 "restart",
                 "Restart to install FinnOS",
-                "Save your work, then restart. FinnOS installs by itself and the PC restarts again when it is done. "
+                f"Save your work, plug the PC in, then restart. The PC restarts more than once. It makes {system} smaller, "
+                f"then installs FinnOS by itself. {system} cannot start until it is smaller."
+                if situation.offline
+                else "Save your work, then restart. FinnOS installs by itself and the PC restarts again when it is done. "
                 f"If anything goes wrong, {system} starts as usual.",
                 "Restart now",
                 "Undo",

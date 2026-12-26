@@ -88,6 +88,8 @@ class Source:
     filesystem: str = ""
     problem: str = ""
     extra: int = 0
+    offline: bool = False
+    """The file system only shrinks while its system is not running, so it happens during the restart."""
 
     @property
     def usable(self) -> bool:
@@ -165,6 +167,8 @@ class Situation:
     log: str = ""
     shrunk: bool = True
     selected: bool = True
+    offline: bool = False
+    """The system still has to become smaller during the restart."""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Situation:
