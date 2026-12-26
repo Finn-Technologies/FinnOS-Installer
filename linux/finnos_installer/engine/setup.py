@@ -32,6 +32,8 @@ READY = "ready"
 OUTSIDE = "The disk was changed outside this app, so nothing was removed."
 FICLONE = 0x40049409
 IMAGE = ".finnos-setup-image"
+# systemd writes these each time its loader or a program built with it starts.
+SEEDS = ("loader/boot-secret-mixin", "loader/random-seed")
 """The FinnOS image at the top of an ext4 system, where the recovery system finds it."""
 
 
@@ -53,10 +55,13 @@ class Saved:
     """The system shrinks during the restart. `order` and `next` are BootOrder and BootNext from before."""
     order: str = ""
     next: str = ""
+    seeds: tuple[str, ...] = ()
+    """What the shrink program will add to the boot partition when it starts."""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Saved:
-        return cls(**{**data, **{key: Partition(**data[key]) for key in ("before", "setup", "root")}})
+        seeds = tuple(data.get("seeds", ()))
+        return cls(**{**data, "seeds": seeds, **{key: Partition(**data[key]) for key in ("before", "setup", "root")}})
 
 
 class Store:
@@ -341,12 +346,13 @@ class Engine:
         with mounted(disk.device(self._esp(disk, saved)), write=True) as root:
             handoff.write_bytes(root / handoff.SHRINK_FILE, program)
             handoff.write_bytes(root / shrink.STATE_FILE, state)
+            seeds = tuple(name for name in SEEDS if not (root / name).exists())
         if probe.esp_space(disk) < probe.MINIMUM_ESP_SPACE:
             raise SetupError("The boot partition does not have enough free space for the shrink.")
 
         progress(Step.RESTART, None)
         # Saved first: once the firmware has the request, any restart may change the disk.
-        self.store.save(replace(saved, stage=READY))
+        self.store.save(replace(saved, stage=READY, seeds=seeds))
         esp = self._esp(disk, saved)
         firmware.select_setup(disk.path, esp.number, esp.id, firmware.SHRINK_LOADER)
 
@@ -440,10 +446,11 @@ class Engine:
         for name in (shrink.RESERVED, IMAGE):
             Path(self.machine.root, name).unlink(missing_ok=True)
         with mounted(disk.device(self._esp(disk, saved)), write=True) as root:
-            for name in (handoff.SHRINK_FILE, shrink.STATE_FILE):
+            for name in (*saved.seeds, handoff.SHRINK_FILE, shrink.STATE_FILE):
                 (root / name).unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                (root / handoff.SHRINK_FOLDER).rmdir()
+            for folder in ("loader" if saved.seeds else "", handoff.SHRINK_FOLDER):
+                with contextlib.suppress(OSError):
+                    (root / folder).rmdir()
 
     @staticmethod
     def _created(disk: Disk, part: Partition) -> Partition | None:

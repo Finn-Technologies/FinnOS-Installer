@@ -448,6 +448,7 @@ class Ext4Image(DiskImage):
         self.assertFalse([file.name for file in self.root.glob(".finnos*")])
         with probe.mounted(self.part(1)) as root:
             self.assertFalse((root / "EFI/finnos-setup").exists())
+            self.assertFalse((root / "loader").exists())
         self.assertGreater(ext4.read(self.part(5)).size, self.system.size - 256 * MIB)
 
     def assert_files_unchanged(self):
@@ -469,6 +470,10 @@ class Ext4Image(DiskImage):
 
     def start_setup(self, power=lambda: True):
         self.firmware.next = ""
+        with probe.mounted(self.part(1), write=True) as root:
+            (root / "loader").mkdir(exist_ok=True)
+            for name in setup.SEEDS:
+                (root / name).write_text("new")
         states = shrink.StateFile(self.part(1))
         shrink.Shrink(self.plan, states, "script", lambda text: None, power).run()
         return states.state
@@ -530,6 +535,17 @@ class Ext4Image(DiskImage):
             self.start_setup()
         self.engine.undo()
         self.assert_undone()
+
+    def test_seed_of_another_loader_stays(self):
+        with probe.mounted(self.part(1), write=True) as root:
+            (root / "loader").mkdir()
+            (root / "loader/random-seed").write_text("old")
+        self.prepare(True, 120 * GIB)
+        with self.stopped():
+            self.start_setup()
+        self.engine.undo()
+        with probe.mounted(self.part(1)) as root:
+            self.assertEqual([file.name for file in (root / "loader").iterdir()], ["random-seed"])
 
     def test_other_changes_of_the_startup_order_stay(self):
         self.prepare(True, 120 * GIB)
