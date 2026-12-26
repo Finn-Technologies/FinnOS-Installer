@@ -17,11 +17,11 @@ log = logging.getLogger(__name__)
 ENVIRONMENT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
 
-def run(*command: str | Path, text: str | None = None, allowed: tuple[int, ...] = (0,)) -> str:
+def run(*command: str | Path, text: str | None = None, allowed: tuple[int, ...] = (0,), keep: tuple[int, ...] = ()) -> str:
     """The output of a tool. Any exit code that is not in `allowed` stops setup."""
     words = [str(word) for word in command]
     try:
-        done = subprocess.run(words, input=text, capture_output=True, text=True, env=ENVIRONMENT, check=False)
+        done = subprocess.run(words, input=text, capture_output=True, text=True, env=ENVIRONMENT, check=False, pass_fds=keep)
     except FileNotFoundError:
         raise SetupError(f"The tool {words[0]} is missing. Install it, then try again.") from None
     log.info("%s: %s", " ".join(words), done.returncode)

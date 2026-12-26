@@ -104,3 +104,30 @@ def remove_finnos(esp: str) -> None:
     for entry in startup.entries:
         if entry.partition == esp and "\\efi\\finnos\\" in entry.path.lower():
             _remove(entry, startup)
+
+
+def set_order(order: str) -> None:
+    if order:
+        run("efibootmgr", "--bootorder", order)
+    else:
+        run("efibootmgr", "--delete-bootorder")
+    if read().order.upper() != order.upper():
+        raise SetupError("The firmware of this PC did not accept the startup order.")
+
+
+def put_first(number: str, order: str) -> None:
+    set_order(",".join([number, *[other for other in order.split(",") if other and other.upper() != number]]))
+
+
+def is_first(number: str) -> bool:
+    return read().order.upper().split(",")[0] == number
+
+
+def restore_order(numbers: set[str], order: str) -> None:
+    """Puts back the order from before the shrink. If something else changed it since, only our entry goes."""
+    now = read().order.upper().split(",")
+    if not numbers & set(now):
+        return
+    rest = [number for number in now if number not in numbers]
+    before = order.upper().split(",") if order else []
+    set_order(order if rest == [number for number in before if number not in numbers] else ",".join(rest))

@@ -8,7 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..model import MIB, SetupError
-from .disk import Disk
+from .disk import Disk, Partition
+from .tools import mounted, run
 
 FOLDER = "finnos-setup"
 
@@ -90,3 +91,29 @@ def copy_image(image: Path, target: Path, progress: Callable[[float], None]) -> 
             os.posix_fadvise(copy.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
             if hashlib.file_digest(copy, "sha256").digest() != digest.digest():
                 raise SetupError("The setup files were not copied correctly. The drive may be failing.")
+
+
+def fill(
+    disk: Disk,
+    setup: Partition,
+    root: Partition,
+    esp: str,
+    system: str,
+    image: Path,
+    script: str,
+    progress: Callable[[float], None] = lambda fraction: None,
+) -> None:
+    """Clears both new partitions and puts everything setup needs on the setup partition. It can run again."""
+    for part in (setup, root):
+        # Whatever was here before must not look like a file system.
+        run("wipefs", "--all", "--quiet", disk.device(part))
+    run("mkfs.vfat", "-F", "32", "-n", "FINNSETUP", disk.device(setup))
+    if run("blkid", "-p", disk.device(root), allowed=(0, 2)).strip():
+        raise SetupError("The FinnOS partition could not be cleared.")
+    with mounted(disk.device(setup), write=True) as target:
+        with mounted(image, "loop", kind="iso9660") as media:
+            copy_image(media, target, progress)
+        write(target / "loader/loader.conf", LOADER)
+        write(target / "loader/entries/finnos-setup.conf", loader_entry(setup.id, system))
+        write(target / FOLDER / "finnos-setup.sh", script)
+        write(target / FOLDER / "plan.conf", plan(disk, esp, root.id, setup.id))

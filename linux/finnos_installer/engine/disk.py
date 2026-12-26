@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -170,13 +171,14 @@ def is_plain_gpt(path: str) -> bool:
     return sector[510:] == b"\x55\xaa" and [entry[4] for entry in entries if any(entry)] == [0xEE]
 
 
-def _tell_kernel(disk: Disk, number: int) -> bool:
+def _tell_kernel(disk: Disk, *numbers: int) -> bool:
     # udev also does this after a change, so either of the two can come second and fail.
     for _ in range(20):
         settle()
         if kernel_agrees(disk):
             return True
-        run("partx", "--update", "--nr", str(number), disk.path, allowed=(0, 1))
+        for number in numbers:
+            run("partx", "--update", "--nr", str(number), disk.path, allowed=(0, 1))
         time.sleep(0.2)
     return kernel_agrees(disk)
 
@@ -221,6 +223,39 @@ def resize(disk: Disk, part: Partition, size: int) -> Disk:
         _sfdisk(disk, "-N", str(part.number), disk.path, text=text)
 
     return _change(disk, [*others, changed], part.number, write)
+
+
+def replace_table(disk: Disk, part: Partition, size: int, new: list[tuple[Partition, str]]) -> Disk:
+    """Makes one partition smaller and adds others in a single write, so a power cut leaves the old or the new table."""
+    end = part.offset + size
+    others = [other for other in disk.partitions if other != part]
+    if len(others) + 1 != len(disk.partitions) or not part.offset < end <= part.end or read(disk.path) != disk:
+        raise SetupError(CHANGED)
+    for index, (added, _) in enumerate(new):
+        around = [*others, *[other for other, _ in new[:index]], replace(part, size=size)]
+        taken = any(other.offset < added.end and added.offset < other.end for other in around)
+        if taken or not disk.first <= added.offset < added.end <= disk.last or added.number in {o.number for o in around}:
+            raise SetupError("Another partition is in the way.")
+    lines = run("sfdisk", "--dump", disk.path).splitlines()
+    kept = [line for line in lines if line.startswith("/") and not line.startswith(f"{disk.device(part)} :")]
+    changed = [
+        re.sub(r"size=\s*\d+", f"size={size // disk.sector}", line, count=1) if line.startswith(f"{disk.device(part)} :") else line
+        for line in lines
+    ]
+    changed += [
+        f"{disk.device(added)} : start={added.offset // disk.sector}, size={added.size // disk.sector}, "
+        f'type={added.type}, uuid={added.id}, name="{name}"'
+        for added, name in new
+    ]
+    _sfdisk(disk, disk.path, text="\n".join(changed) + "\n")
+    found = read(disk.path)
+    wanted = {*others, replace(part, size=size), *[added for added, _ in new]}
+    after = run("sfdisk", "--dump", disk.path).splitlines()
+    if set(found.partitions) != wanted or found.id != disk.id or not set(kept) <= set(after):
+        raise SetupError("The partition table is not what setup expected after a change.")
+    if not _tell_kernel(found, part.number, *[added.number for added, _ in new]):
+        raise SetupError("The system did not take over the new partition table.")
+    return found
 
 
 def _forget(disk: Disk, number: int) -> None:
