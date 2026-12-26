@@ -50,7 +50,6 @@ final class CoreTests: XCTestCase {
     func testCurrentReleaseHasNoMacFiles() throws {
         let current = try releases("Tests/fixtures/releases-v0.0.3.json")
         XCTAssertEqual(ReleaseSearch(releases: current, board: "j713"), .missing(latest: "v0.0.3"))
-        XCTAssertFalse(ReleaseSearch.hasT2Image(current))
     }
 
     func testReleaseNeedsEveryFile() {
@@ -124,15 +123,131 @@ final class CoreTests: XCTestCase {
         }
     }
 
-    func testIntelMacs() {
-        var intel = facts
-        intel.appleSilicon = false
-        for (t2, published, text) in [(true, false, "does not publish"), (true, true, "T2 image on a USB stick"), (false, false, "USB installer")] {
-            intel.hasT2 = t2
-            let report = PreflightReport(facts: intel, inspection: nil, layout: nil, search: .missing(latest: "v1"), t2ImagePublished: published)
-            XCTAssertFalse(report.canInstall)
-            XCTAssertTrue(report.checks[0].detail.contains(text))
+    private func intel(_ t2: Bool = false, security: StartupSecurity = .unknown) -> MacFacts {
+        MacFacts(appleSilicon: false, processor: "Intel", chip: t2 ? .t2 : .none, memory: 8 << 30, macOSVersion: "13.7", hasTools: true,
+                 onBattery: false, startupSecurity: security)
+    }
+
+    private func intelLayout(_ shrinkable: Int64 = 150_000_000_000, problems: [String] = []) -> DiskLayout {
+        let macOS = Partition(id: "disk0s2", uuid: "A", type: "Apple_APFS", offset: 0, size: 370_000_000_000, kind: .macos,
+                              name: "Macintosh HD", active: true)
+        return DiskLayout(disk: "disk0", name: "SSD", size: 500_000_000_000, free: 190_000_000_000, shrinkable: shrinkable,
+                          partitions: [macOS], problems: problems, otherMacos: [])
+    }
+
+    func testSecurityChip() throws {
+        func chip(_ output: String?, status: Int32 = 0, model: String = "MacBookPro14,1") -> SecurityChip {
+            SecurityChip(report: output.map { CommandResult(status: status, output: Data($0.utf8), errorText: "") }, model: model)
         }
+        func report(_ name: String) -> String { #"{"SPiBridgeDataType": [{"ibridge_model_name": "\#(name)"}]}"# }
+        let none = #"{"SPiBridgeDataType": []}"#
+        XCTAssertEqual(chip(none), .none)
+        XCTAssertEqual(chip(report("Apple T1 Security Chip")), .none)
+        XCTAssertEqual(chip(report("Apple T2 Security Chip")), .t2)
+        XCTAssertEqual(chip(nil), .unknown, "the command could not run")
+        XCTAssertEqual(chip(none, status: 1), .unknown)
+        for output in ["", "{}", "Controller:", #"{"SPiBridgeDataType": null}"#, report("Apple T3")] {
+            XCTAssertEqual(chip(output), .unknown, output)
+        }
+        XCTAssertEqual(chip(none, model: ""), .unknown)
+        // The model decides when the report is missing or disagrees.
+        XCTAssertEqual(chip(nil, model: "MacBookAir9,1"), .t2)
+        XCTAssertEqual(chip(none, model: "MacBookAir9,1"), .t2)
+        let engine = try String(contentsOfFile: "Engine/finn_intel_setup.py", encoding: .utf8)
+        let list = try XCTUnwrap(engine.firstMatch(of: #/T2_MODELS = \{([^}]*)\}/#)).1
+        XCTAssertEqual(Set(list.matches(of: #/"([^"]+)"/#).map { String($0.1) }), SecurityChip.t2Models)
+    }
+
+    func testUndoOutcome() throws {
+        let line = #"{"event": "result", "ok": true, "changed": true, "entry_left": true}"#
+        XCTAssertEqual(try AdminSession.Outcome.decode(Data(line.utf8)).entryLeft, true)
+    }
+
+    func testUnknownChipBlocks() {
+        var facts = intel()
+        facts.chip = .unknown
+        let report = PreflightReport(facts: facts, inspection: nil, layout: intelLayout(), search: .intel(.generic))
+        XCTAssertEqual(report.checks.filter { !$0.passed }.map(\.title), ["T2 chip"])
+        XCTAssertFalse(report.canInstall)
+        XCTAssertNil(report.image)
+    }
+
+    func testIntelMacWithoutT2() {
+        let search = ReleaseSearch.intel(.generic)
+        let ready = PreflightReport(facts: intel(), inspection: nil, layout: intelLayout(), search: search)
+        XCTAssertEqual(ready.checks.filter { !$0.passed }, [])
+        XCTAssertTrue(ready.canInstall)
+        XCTAssertFalse(ready.needsSecuritySteps)
+        // Setup and the download have to fit too.
+        XCTAssertEqual(ready.limits?.minimum, 22)
+        XCTAssertEqual(ready.limits?.maximum, 143)
+        let full = PreflightReport(facts: intel(), inspection: nil, layout: intelLayout(20_000_000_000), search: search)
+        XCTAssertEqual(full.checks.filter { !$0.passed }.map(\.title), ["macOS drive"])
+        let unknown = PreflightReport(facts: intel(), inspection: nil, layout: intelLayout(problems: ["Why"]), search: search)
+        XCTAssertEqual(unknown.checks.filter { !$0.passed }.map(\.detail), ["Why"])
+        XCTAssertFalse(unknown.canInstall)
+    }
+
+    func testT2MacNeedsItsOwnImage() throws {
+        let current = ReleaseSearch(t2: try releases("Tests/fixtures/releases-v0.0.3.json"))
+        XCTAssertEqual(current, .missing(latest: "v0.0.3"))
+        let blocked = PreflightReport(facts: intel(true, security: .off), inspection: nil, layout: intelLayout(), search: current)
+        XCTAssertEqual(blocked.checks.filter { !$0.passed }.map(\.title), ["FinnOS release"])
+        XCTAssertTrue(blocked.releaseMissing)
+        XCTAssertFalse(blocked.canInstall)
+
+        func published(_ names: String..., draft: Bool = false, prerelease: Bool = false) -> ReleaseSearch {
+            ReleaseSearch(t2: [GitHubRelease(tagName: "v1", draft: draft, prerelease: prerelease,
+                                             assets: names.map { .init(name: $0, size: 10) })])
+        }
+        let iso = "finnos-v1-x86_64-t2.iso", sum = iso + ".sha256"
+        for search in [published("finnos-v1-x86_64.iso", "finnos-v1-x86_64.iso.sha256"), published(iso), published(iso, sum, draft: true),
+                       published(iso, sum, prerelease: true), published("x/../" + iso, "x/../" + sum)] {
+            XCTAssertEqual(search, .missing(latest: search == published(iso, sum, draft: true) ? "FinnOS" : "v1"))
+        }
+        let image = IntelImage(tag: "v1", name: iso, size: 10, sha256: nil, isT2: true)
+        XCTAssertEqual(published(iso, sum), .intel(image))
+        for (security, allowed) in [(StartupSecurity.off, true), (.unknown, true), (.medium, false), (.full, false)] {
+            let report = PreflightReport(facts: intel(true, security: security), inspection: nil, layout: intelLayout(), search: .intel(image))
+            XCTAssertEqual(report.canInstall, allowed)
+            XCTAssertEqual(report.needsSecuritySteps, security != .off)
+        }
+    }
+
+    func testStartupSecurity() {
+        func read(_ value: String) -> StartupSecurity {
+            StartupSecurity(profile: "Controller:\n\n  Model Name: Apple T2 Security Chip\n  Secure Boot: \(value)\n  External Boot: Full\n")
+        }
+        XCTAssertEqual([read("Full Security"), read("Medium Security"), read("No Security"), read("?")], [.full, .medium, .off, .unknown])
+        XCTAssertEqual(StartupSecurity(profile: ""), .unknown)
+    }
+
+    func testIntelSituations() {
+        func situation(_ phase: SetupRecord.Phase, _ status: String? = nil, finished: Bool? = nil) -> Situation {
+            let result = status.map { HandoffResult(status: $0, message: "Why", warning: "Look") }
+            let record = SetupRecord(phase: phase, message: "Stopped", staged: 1, finished: finished)
+            return Situation(SetupReport(state: record, result: result, running: false, layout: intelLayout(), log: ""),
+                             appleSilicon: false, started: .now)
+        }
+        XCTAssertEqual(situation(.staged), .waitingForRestart)
+        XCTAssertEqual(situation(.staged, "success"), .unfinished(warning: "Look"))
+        XCTAssertEqual(situation(.staged, "failed"), .failed("Why"))
+        XCTAssertEqual(situation(.failed), .failed("Stopped"))
+        XCTAssertEqual(situation(.installing), .interrupted)
+        XCTAssertEqual(situation(.installed), .unfinished(warning: ""))
+        XCTAssertEqual(situation(.installed, finished: true), .installed)
+    }
+
+    func testIntelDownloadIsVerified() async throws {
+        let source = folder.appending(path: "image"), target = folder.appending(path: "copy")
+        try Data("abc".utf8).write(to: source)
+        try await Preparation.download(source, to: target)
+        let digest = try await Preparation.digest(target)
+        XCTAssertEqual(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        do {
+            try await Preparation.download(folder.appending(path: "missing"), to: target)
+            XCTFail("A failed download was not noticed")
+        } catch {}
     }
 
     func testMissingToolsBlock() {
@@ -158,7 +273,7 @@ final class CoreTests: XCTestCase {
     func testSituations() {
         let now = Date(timeIntervalSince1970: 1000)
         func situation(_ phase: SetupRecord.Phase, staged: Double? = nil, running: Bool = false) -> Situation {
-            Situation(record: SetupRecord(phase: phase, message: "Why", staged: staged), running: running, started: now)
+            Situation(record: SetupRecord(phase: phase, message: "Why", staged: staged, finished: nil), running: running, started: now)
         }
         XCTAssertEqual(Situation(record: nil, running: false, started: now), .notStarted)
         XCTAssertEqual(situation(.installing), .interrupted)

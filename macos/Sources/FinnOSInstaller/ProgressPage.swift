@@ -4,6 +4,16 @@ import SwiftUI
 struct ProgressPage: View {
     @EnvironmentObject private var model: AppModel
 
+    private var steps: [(String, String)] { model.isIntel ? Self.intelSteps : Self.steps }
+
+    private static let intelSteps = [
+        ("Download and verify FinnOS", "arrow.down.to.line"),
+        ("Make space next to macOS", "arrow.up.left.and.arrow.down.right"),
+        ("Create the FinnOS partition", "internaldrive"),
+        ("Copy setup files", "doc.on.doc"),
+        ("Prepare the restart", "arrow.counterclockwise"),
+    ]
+
     private static let steps = [
         ("Download and verify FinnOS", "arrow.down.to.line"),
         ("Make space next to macOS", "arrow.up.left.and.arrow.down.right"),
@@ -26,7 +36,7 @@ struct ProgressPage: View {
                     : "Nothing on the disk layout changes until the download is verified.")
             }
             Section {
-                ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     Row(title: step.0, detail: index == model.step ? detail : nil, symbol: step.1) { mark(index) }
                         .frame(minHeight: 34)
                 }

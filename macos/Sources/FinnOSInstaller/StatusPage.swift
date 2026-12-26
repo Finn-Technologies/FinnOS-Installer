@@ -7,9 +7,12 @@ struct StatusPage: View {
 
     var body: some View {
         PageLayout {
-            TitledSection(name: showsSteps ? "In macOS Recovery" : nil) {
+            TitledSection(name: showsSteps ? model.isIntel ? "At startup" : "In macOS Recovery" : nil) {
                 if case .failed(let reason) = model.situation {
                     Notice(kind: .failed, title: "Setup stopped", message: reason)
+                }
+                if case .unfinished(let warning) = model.situation, !warning.isEmpty {
+                    Notice(kind: .attention, title: "Check your other systems", message: warning)
                 }
                 if let problem = model.statusProblem {
                     Notice(kind: .failed, title: problem.title, message: problem.message)
@@ -17,7 +20,7 @@ struct StatusPage: View {
                 if model.isWorking {
                     ProgressView { Text("Working") }.progressViewStyle(.linear).labelsHidden()
                 }
-                if showsSteps { recoverySteps }
+                if showsSteps { if model.isIntel { startupSteps } else { recoverySteps } }
             } heading: {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: symbol.0).font(.system(size: 48)).foregroundStyle(symbol.1).accessibilityHidden(true)
@@ -38,37 +41,34 @@ struct StatusPage: View {
         .confirmationDialog("Remove FinnOS?", isPresented: $confirmsRemoval) {
             Button("Remove", role: .destructive) { model.undo(confirmed: true) }
         } message: {
-            Text("FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. macOS stays as it is.")
+            Text("FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. macOS stays as it is.\(model.isIntel ? " Afterwards, choose macOS in System Settings > General > Startup Disk." : "")")
         }
     }
 
-    private var showsSteps: Bool { model.situation == .waitingForRestart || model.situation == .unconfirmed }
+    private var showsSteps: Bool { model.situation == .waitingForRestart || (model.situation == .unconfirmed && !model.isIntel) }
+
+    @ViewBuilder private var startupSteps: some View {
+        Step(1, "Take a photo of these steps. Then restart the Mac.")
+        Step(2, "Press and hold Option (⌥) right away, until you see your disks.")
+        Step(3, "Choose EFI Boot and press Return. If there are several and one does not start setup, try another.")
+        Step(4, "FinnOS installs by itself and restarts the Mac. This takes several minutes.")
+        Step(5, "Hold Option again and choose your macOS disk. Then open this app to finish.")
+    }
 
     @ViewBuilder private var recoverySteps: some View {
-        step(1, "Shut down the Mac and wait until it is off. Take a photo of these steps first.")
-        step(2, "Press and hold the power button until “Loading startup options” appears.")
-        step(3, "Choose Options, then Continue, and enter your macOS password if asked.")
-        step(4, "In the menu bar, choose Utilities > Terminal.")
-        step(5, "Type this command and press Return. Enter your password when it asks.",
+        Step(1, "Shut down the Mac and wait until it is off. Take a photo of these steps first.")
+        Step(2, "Press and hold the power button until “Loading startup options” appears.")
+        Step(3, "Choose Options, then Continue, and enter your macOS password if asked.")
+        Step(4, "In the menu bar, choose Utilities > Terminal.")
+        Step(5, "Type this command and press Return. Enter your password when it asks.",
              command: #"sh "/Volumes/FinnOS Stub/step2.sh""#)
-        step(6, "When it says SUCCESS, type this and press Return. FinnOS starts.", command: "reboot")
-    }
-
-    private func step(_ number: Int, _ text: String, command: String? = nil) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(text)
-                if let command { Text(command).font(.body.monospaced()).textSelection(.enabled) }
-            }
-        } icon: {
-            Image(systemName: "\(number).circle").imageScale(.large)
-        }
+        Step(6, "When it says SUCCESS, type this and press Return. FinnOS starts.", command: "reboot")
     }
 
     private var symbol: (String, Color) {
         switch model.situation {
         case .waitingForRestart: ("arrow.counterclockwise.circle.fill", .accentColor)
-        case .installed: ("checkmark.circle.fill", .green)
+        case .installed, .unfinished: ("checkmark.circle.fill", .green)
         case .failed: ("xmark.octagon.fill", .red)
         default: ("exclamationmark.triangle.fill", .orange)
         }
@@ -77,7 +77,7 @@ struct StatusPage: View {
     private var heading: String {
         switch model.situation {
         case .waitingForRestart: "Restart to install FinnOS"
-        case .installed: "FinnOS is installed"
+        case .installed, .unfinished: "FinnOS is installed"
         case .failed: "FinnOS was not installed"
         case .unconfirmed: "Check whether FinnOS works"
         default: "Setup was interrupted"
@@ -85,6 +85,27 @@ struct StatusPage: View {
     }
 
     private var detail: String {
+        model.isIntel ? intelDetail : appleSiliconDetail
+    }
+
+    private var intelDetail: String {
+        switch model.situation {
+        case .waitingForRestart:
+            "Save your work, then restart. macOS does not let apps choose what starts next, so you choose setup yourself. If anything goes wrong, macOS starts as usual."
+        case .unfinished:
+            "FinnOS should start by default. Hold Option when the Mac starts to choose macOS. Finish removes the temporary setup files and gives 3 GB back to macOS."
+        case .installed:
+            "Hold Option when the Mac starts to choose FinnOS or macOS. FinnOS is called EFI Boot there."
+        case .failed:
+            "macOS is still in place. Undo removes the FinnOS partitions and gives the space back to macOS."
+        case .unconfirmed:
+            "Setup did not report how it ended. Restart without holding a key. If FinnOS starts, come back here and keep it. If it does not start, remove it to give the space back to macOS."
+        default:
+            "Undo removes what was prepared and gives the space back to macOS. Then you can start again."
+        }
+    }
+
+    private var appleSiliconDetail: String {
         switch model.situation {
         case .waitingForRestart:
             "Save your work, then shut down. FinnOS starts only after you allow it in macOS Recovery, and nobody else can do that for you. To go back to macOS at any time, hold the power button when the Mac starts and choose your macOS disk."
@@ -102,8 +123,15 @@ struct StatusPage: View {
     @ViewBuilder private var buttons: some View {
         switch model.situation {
         case .waitingForRestart:
-            Button("Undo") { model.undo(confirmed: true) }
-            Button("Shut Down…", action: model.shutDown).buttonStyle(.borderedProminent)
+            Button("Undo") { model.undo(confirmed: !model.isIntel) }
+            if model.isIntel {
+                Button("Restart…", action: model.restart).buttonStyle(.borderedProminent)
+            } else {
+                Button("Shut Down…", action: model.shutDown).buttonStyle(.borderedProminent)
+            }
+        case .unfinished:
+            Button("Remove FinnOS…") { confirmsRemoval = true }
+            Button("Finish", action: model.finish).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         case .installed:
             Button("Remove FinnOS…") { confirmsRemoval = true }
             Button("Finish") { NSApp.terminate(nil) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)

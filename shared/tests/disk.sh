@@ -165,6 +165,28 @@ message=The FinnOS installer stopped before it finished.' ] || die stop "$(resul
 [ "$(cat "$EFIVARS/order")" = 0000,0001,0002 ] || die stop "startup order $(cat "$EFIVARS/order")"
 echo "Puts everything back when the installer stops"
 
+# macOS does not need startup files on this partition, and a Mac owner can start setup twice.
+make_disk
+on_esp sh -c 'rm -r ../EFI'
+sgdisk -t2:af0a "$LOOP" >/dev/null
+partprobe "$LOOP"
+settle
+before="$(fingerprint)"
+run_setup none || die mac "setup stopped"
+expected=$'status=success\nmessage=FinnOS is installed.\nwarning=macOS is not in the FinnOS boot menu. Hold Option while the Mac starts to choose it.'
+[ "$(result)" = "$expected" ] || die mac "$(result)"
+[ "$(fingerprint | grep -vxF ./EFI)" = "$before" ] ||
+    die mac "another system changed: $(diff <(echo "$before") <(fingerprint))"
+before="$(fingerprint)"
+installed="$(sha256sum "${LOOP}p8")"
+order="$(cat "$EFIVARS/order")"
+result >"$TEMP/tool/result.txt"
+run_setup all || die again "setup did not stop quietly"
+[ "$(result)" = "$expected" ] || die again "the first result was replaced: $(result)"
+[ "$(fingerprint; sha256sum "${LOOP}p8"; cat "$EFIVARS/order")" = "$before"$'\n'"$installed"$'\n'"$order" ] ||
+    die again "something was written"
+echo "Installs next to macOS, and only once"
+
 # Each of these has to stop setup before it writes anything.
 refuses() { # <what> <command that changes the disk or plan> <words in the message>
     make_disk

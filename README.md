@@ -5,7 +5,7 @@ Native apps that install [FinnOS](https://github.com/Finn-Technologies/FinnOS) n
 | App | Made with | Status |
 | :--- | :--- | :--- |
 | [Windows](windows/README.md) | WinUI 3 | Works |
-| [macOS](macos/README.md) | SwiftUI | The app exists but cannot install yet. FinnOS 0.0.3 has no files for Apple silicon. |
+| [macOS](macos/README.md) | SwiftUI | Intel Macs without a T2 chip: tested in a virtual machine, not on a physical Mac. T2 and Apple silicon: waiting for FinnOS files. |
 | Linux (Fedora, Arch, Debian) | GTK or Qt, depending on the desktop | In progress |
 
 All three have the same pages, wording and layout, built from each system's own controls.
@@ -21,7 +21,7 @@ On Windows, and on Linux once that app is ready:
 5. **Restart.** The PC starts FinnOS setup once. Setup installs into the FinnOS partition and adds a boot menu with every system it finds.
 6. **Finish.** The app removes the setup partition and returns its space.
 
-A Mac with Apple silicon starts another system only after its owner allows it in macOS Recovery, so the Mac app replaces steps 5 and 6. [Its README](macos/README.md#how-it-works) explains how.
+On an Intel Mac you choose setup yourself at startup, by holding Option. A Mac with Apple silicon starts another system only after its owner allows it in macOS Recovery, so the Mac app replaces steps 5 and 6. [Its README](macos/README.md#how-it-works) explains how.
 
 Setup only formats the partitions made for FinnOS. On a PC, the boot files and startup entries of the other systems are backed up first, then compared and put back if anything changed. [docs/design.md](docs/design.md#safety-rules) has the full list of safety rules.
 
