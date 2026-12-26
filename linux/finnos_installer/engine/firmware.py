@@ -131,3 +131,15 @@ def restore_order(numbers: set[str], order: str) -> None:
     rest = [number for number in now if number not in numbers]
     before = order.upper().split(",") if order else []
     set_order(order if rest == [number for number in before if number not in numbers] else ",".join(rest))
+
+
+def restore_next(numbers: set[str], number: str) -> None:
+    """Puts back the one-time startup from before the shrink, unless something else has chosen one since."""
+    startup = read()
+    now = startup.next.upper()
+    if now and now not in numbers:
+        return
+    if number and number.upper() in {entry.number for entry in startup.entries}:
+        run("efibootmgr", "--bootnext", number)
+    elif now:
+        run("efibootmgr", "--delete-bootnext")

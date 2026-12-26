@@ -65,6 +65,8 @@ class Plan:
     """The FinnOS image, as a path on the ext4 file system."""
     order: str
     """BootOrder before the shrink."""
+    next: str = ""
+    """BootNext before the shrink. The firmware uses it up when setup starts, so setup has to put it back."""
 
     def text(self) -> str:
         return json.dumps(asdict(self), indent=1)
@@ -384,6 +386,7 @@ class Shrink:
         startup = firmware.read()
         numbers = {entry.number for entry in startup.setup_entries(self.plan.esp)}
         firmware.restore_order(numbers, self.plan.order)
+        firmware.restore_next(numbers, self.plan.next)
 
     def leave(self) -> None:
         self.restore()
