@@ -19,6 +19,14 @@ public struct AdminSession: Sendable {
         public let message: String?
         /// FinnOS may work, so removing it needs a yes first.
         public var unconfirmed: Bool?
+        /// FinnOS was removed, but macOS cannot remove its entry in the firmware of an Intel Mac.
+        public var entryLeft: Bool?
+
+        static func decode(_ line: Data) throws -> Outcome {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(Outcome.self, from: line)
+        }
     }
 
     public struct Request: Encodable, Sendable {
@@ -32,7 +40,6 @@ public struct AdminSession: Sendable {
         public var sizeBytes: Int64?
         public var image: String?
         public var imageSha256: String?
-        public var t2: Bool?
         public var firmware: String?
         public var cancel: String?
         public var answers: String?
@@ -87,7 +94,7 @@ public struct AdminSession: Sendable {
     static func outcome(_ output: Data) throws -> Outcome {
         let last = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).last ?? ""
         do {
-            return try JSONDecoder().decode(Outcome.self, from: Data(last.utf8))
+            return try Outcome.decode(Data(last.utf8))
         } catch {
             throw InstallerError("Setup ended without a result. Open the app again to see what it left.")
         }

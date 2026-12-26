@@ -37,6 +37,7 @@ class Disk:
         self.image = self.folder / "mac.img"
         self.record = self.folder / "before.json"
         self.disk = None
+        self.chip = "none"  # The Mac that runs the test is not the one on the image.
 
     def create(self, *order):
         """Partitions in this order. Linux goes before macOS by default, where it keeps its number."""
@@ -97,7 +98,9 @@ class Disk:
         return tool.read_layout(self.container(), internal=False)
 
     def setup(self):
-        return intel.IntelSetup(tool.Store(self.folder / "state"), self.layout, work=str(self.folder))
+        setup = intel.IntelSetup(tool.Store(self.folder / "state"), self.layout, work=str(self.folder))
+        setup.chip = lambda: self.chip
+        return setup
 
     def act(self, action, **request):
         setup = self.setup()

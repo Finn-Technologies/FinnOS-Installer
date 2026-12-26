@@ -52,7 +52,8 @@ public struct SpaceLimits: Equatable, Sendable {
 public struct MacFacts: Sendable {
     public var appleSilicon: Bool
     public var processor: String
-    public var hasT2: Bool
+    public var chip: SecurityChip
+    public var hasT2: Bool { chip == .t2 }
     public var memory: Int64
     public var macOSVersion: String
     public var hasTools: Bool
@@ -60,11 +61,39 @@ public struct MacFacts: Sendable {
     /// Only Macs with a T2 chip have this setting.
     public var startupSecurity: StartupSecurity
 
-    public init(appleSilicon: Bool, processor: String, hasT2: Bool = false, memory: Int64, macOSVersion: String,
+    public init(appleSilicon: Bool, processor: String, chip: SecurityChip = .unknown, memory: Int64, macOSVersion: String,
                 hasTools: Bool, onBattery: Bool, startupSecurity: StartupSecurity = .unknown) {
-        (self.appleSilicon, self.processor, self.hasT2, self.memory) = (appleSilicon, processor, hasT2, memory)
+        (self.appleSilicon, self.processor, self.chip, self.memory) = (appleSilicon, processor, chip, memory)
         (self.macOSVersion, self.hasTools, self.onBattery) = (macOSVersion, hasTools, onBattery)
         self.startupSecurity = startupSecurity
+    }
+}
+
+/// The chip in an Intel Mac that decides which FinnOS image fits.
+public enum SecurityChip: String, Decodable, Sendable {
+    case t2, none, unknown
+
+    /// The models in support.apple.com/103265. The list is complete, because Apple makes no new Intel Macs.
+    static let t2Models: Set = [
+        "MacBookAir8,1", "MacBookAir8,2", "MacBookAir9,1", "MacBookPro15,1", "MacBookPro15,2",
+        "MacBookPro15,3", "MacBookPro15,4", "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,3",
+        "MacBookPro16,4", "Macmini8,1", "iMac20,1", "iMac20,2", "iMacPro1,1", "MacPro7,1",
+    ]
+
+    /// Reads `system_profiler SPiBridgeDataType -json`. Only a report that could be read counts as proof of a Mac
+    /// without a T2 chip. The setup tool asks again before it changes the disk.
+    public init(report: CommandResult?, model: String) {
+        if Self.t2Models.contains(model) { self = .t2; return }
+        guard let report, report.status == 0, !model.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: report.output) as? [String: Any],
+              let chips = json["SPiBridgeDataType"] as? [[String: Any]]
+        else { self = .unknown; return }
+        let texts = chips.map { $0.values.compactMap { $0 as? String }.joined(separator: " ") }
+        if texts.contains(where: { $0.contains(#/\bT2\b|\biBridge2,/#) }) {
+            self = .t2
+        } else {
+            self = texts.allSatisfy { $0.contains(#/\bT1\b|\biBridge1,/#) } ? .none : .unknown
+        }
     }
 }
 
@@ -191,11 +220,14 @@ public struct PreflightReport: Sendable {
 
     private init(intel facts: MacFacts, layout: DiskLayout?, search: ReleaseSearch) {
         var image: IntelImage?
-        if case .intel(let found) = search { image = found }
+        if case .intel(let found) = search, facts.chip != .unknown { image = found }
         let limits = layout.flatMap { SpaceLimits(intel: $0, download: image?.size ?? 0) }
         var checks = [
             Check(title: "Processor", detail: facts.processor + (facts.hasT2 ? ", with a T2 chip" : ""), symbol: "cpu", passed: true),
-            Self.releaseCheck(search, files: "image for Macs with a T2 chip"),
+            facts.chip == .unknown
+                ? Check(title: "T2 chip", detail: "This Mac did not report whether it has a T2 chip. FinnOS needs a different image on Macs that do. Restart the Mac, then check again.",
+                        symbol: "lock.shield", passed: false)
+                : Self.releaseCheck(search, files: "image for Macs with a T2 chip"),
         ]
         if facts.hasT2 {
             let detail = switch facts.startupSecurity {

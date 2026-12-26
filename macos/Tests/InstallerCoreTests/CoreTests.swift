@@ -124,7 +124,7 @@ final class CoreTests: XCTestCase {
     }
 
     private func intel(_ t2: Bool = false, security: StartupSecurity = .unknown) -> MacFacts {
-        MacFacts(appleSilicon: false, processor: "Intel", hasT2: t2, memory: 8 << 30, macOSVersion: "13.7", hasTools: true,
+        MacFacts(appleSilicon: false, processor: "Intel", chip: t2 ? .t2 : .none, memory: 8 << 30, macOSVersion: "13.7", hasTools: true,
                  onBattery: false, startupSecurity: security)
     }
 
@@ -133,6 +133,43 @@ final class CoreTests: XCTestCase {
                               name: "Macintosh HD", active: true)
         return DiskLayout(disk: "disk0", name: "SSD", size: 500_000_000_000, free: 190_000_000_000, shrinkable: shrinkable,
                           partitions: [macOS], problems: problems, otherMacos: [])
+    }
+
+    func testSecurityChip() throws {
+        func chip(_ output: String?, status: Int32 = 0, model: String = "MacBookPro14,1") -> SecurityChip {
+            SecurityChip(report: output.map { CommandResult(status: status, output: Data($0.utf8), errorText: "") }, model: model)
+        }
+        func report(_ name: String) -> String { #"{"SPiBridgeDataType": [{"ibridge_model_name": "\#(name)"}]}"# }
+        let none = #"{"SPiBridgeDataType": []}"#
+        XCTAssertEqual(chip(none), .none)
+        XCTAssertEqual(chip(report("Apple T1 Security Chip")), .none)
+        XCTAssertEqual(chip(report("Apple T2 Security Chip")), .t2)
+        XCTAssertEqual(chip(nil), .unknown, "the command could not run")
+        XCTAssertEqual(chip(none, status: 1), .unknown)
+        for output in ["", "{}", "Controller:", #"{"SPiBridgeDataType": null}"#, report("Apple T3")] {
+            XCTAssertEqual(chip(output), .unknown, output)
+        }
+        XCTAssertEqual(chip(none, model: ""), .unknown)
+        // The model decides when the report is missing or disagrees.
+        XCTAssertEqual(chip(nil, model: "MacBookAir9,1"), .t2)
+        XCTAssertEqual(chip(none, model: "MacBookAir9,1"), .t2)
+        let engine = try String(contentsOfFile: "Engine/finn_intel_setup.py", encoding: .utf8)
+        let list = try XCTUnwrap(engine.firstMatch(of: #/T2_MODELS = \{([^}]*)\}/#)).1
+        XCTAssertEqual(Set(list.matches(of: #/"([^"]+)"/#).map { String($0.1) }), SecurityChip.t2Models)
+    }
+
+    func testUndoOutcome() throws {
+        let line = #"{"event": "result", "ok": true, "changed": true, "entry_left": true}"#
+        XCTAssertEqual(try AdminSession.Outcome.decode(Data(line.utf8)).entryLeft, true)
+    }
+
+    func testUnknownChipBlocks() {
+        var facts = intel()
+        facts.chip = .unknown
+        let report = PreflightReport(facts: facts, inspection: nil, layout: intelLayout(), search: .intel(.generic))
+        XCTAssertEqual(report.checks.filter { !$0.passed }.map(\.title), ["T2 chip"])
+        XCTAssertFalse(report.canInstall)
+        XCTAssertNil(report.image)
     }
 
     func testIntelMacWithoutT2() {

@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published var plan: Plan?
     @Published var planProblem: String?
     @Published var agreed = false
+    /// Undo removed FinnOS, but its entry in the Mac's firmware may still be there.
+    @Published var entryLeft = false
 
     @Published var step = 0
     @Published var stage = Stage.preparing
@@ -222,7 +224,6 @@ final class AppModel: ObservableObject {
             request.sizeBytes = SpaceLimits.bytes(size)
             request.image = preparedImage?.image.path
             request.imageSha256 = preparedImage?.digest
-            request.t2 = image.isT2
         } else if let release = report.release, let board = report.inspection?.boardSlug {
             if prepared == nil {
                 self.preparation = nil
@@ -328,6 +329,7 @@ final class AppModel: ObservableObject {
     }
 
     private func perform(_ action: String, confirmed: Bool, prompt: String, then next: @escaping () async throws -> Void) {
+        entryLeft = false
         guard !isFixture else { return }
         statusProblem = nil
         isWorking = true
@@ -346,6 +348,7 @@ final class AppModel: ObservableObject {
                 if outcome.cancelled == true { return }
                 if outcome.unconfirmed == true { situation = .unconfirmed; return }
                 guard outcome.ok else { throw InstallerError(outcome.message ?? "Setup did not say why.") }
+                entryLeft = outcome.entryLeft == true
                 try await next()
             } catch {
                 let message = error.localizedDescription
@@ -399,6 +402,8 @@ final class AppModel: ObservableObject {
         } else if name == "copy" {
             page = .progress
             (stage, step) = (.changing, 3)
+        } else if name == "removed" {
+            entryLeft = true
         } else if let target = Page(rawValue: name) {
             page = target
         }

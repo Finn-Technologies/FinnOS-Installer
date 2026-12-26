@@ -8,20 +8,26 @@ extension MacFacts {
         sysctlbyname("machdep.cpu.brand_string", &brand, &size, nil, 0)
         let silicon = flag("hw.optional.arm64")
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        let bridge = silicon ? "" : await bridge()
+        let chip = silicon ? SecurityChip.none : SecurityChip(report: await bridge("-json"), model: model)
+        let security = chip == .t2 ? await bridge().map { String(decoding: $0.output, as: UTF8.self) } ?? "" : ""
         return MacFacts(
             appleSilicon: silicon, processor: String(cString: brand),
-            hasT2: bridge.contains("T2"), memory: Int64(ProcessInfo.processInfo.physicalMemory),
+            chip: chip, memory: Int64(ProcessInfo.processInfo.physicalMemory),
             macOSVersion: "\(version.majorVersion).\(version.minorVersion)" + (version.patchVersion > 0 ? ".\(version.patchVersion)" : ""),
             hasTools: await hasTools(), onBattery: IOPSGetProvidingPowerSourceType(nil).map {
                 $0.takeUnretainedValue() as String == kIOPSBatteryPowerValue
-            } ?? false, startupSecurity: StartupSecurity(profile: bridge))
+            } ?? false, startupSecurity: StartupSecurity(profile: security))
     }
 
     public static var startTime: Date {
         var value = timeval(), size = MemoryLayout<timeval>.size
         sysctlbyname("kern.boottime", &value, &size, nil, 0)
         return Date(timeIntervalSince1970: Double(value.tv_sec))
+    }
+
+    private static var model: String {
+        var name = [CChar](repeating: 0, count: 256), size = name.count
+        return sysctlbyname("hw.model", &name, &size, nil, 0) == 0 ? String(cString: name) : ""
     }
 
     private static func flag(_ name: String) -> Bool {
@@ -39,8 +45,7 @@ extension MacFacts {
         return true
     }
 
-    private static func bridge() async -> String {
-        let result = try? await Command.run("/usr/sbin/system_profiler", ["SPiBridgeDataType"], environment: ["LANG": "C"])
-        return result.map { String(decoding: $0.output, as: UTF8.self) } ?? ""
+    private static func bridge(_ options: String...) async -> CommandResult? {
+        try? await Command.run("/usr/sbin/system_profiler", ["SPiBridgeDataType"] + options, environment: ["LANG": "C"])
     }
 }

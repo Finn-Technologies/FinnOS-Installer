@@ -20,7 +20,11 @@ The app stops at the first page on a blocked Mac and says why. T2 Macs need a re
 
 The app never changes what the Mac starts. macOS [does not allow](https://developer.apple.com/library/archive/documentation/Security/Conceptual/System_Integrity_Protection_Guide/ConfiguringSystemIntegrityProtection/ConfiguringSystemIntegrityProtection.html) other apps to do that while System Integrity Protection is on, and a choice made with Option counts for one startup. So if setup does not start or fails, the Mac starts macOS again.
 
+**Undo leaves one thing behind.** FinnOS adds a startup entry named `FinnOS` to the Mac's firmware. After you remove a FinnOS that was installed, that entry can stay, because macOS does not let apps change it while System Integrity Protection is on. It points to a file that is gone, so it cannot start anything. The app says so after Undo. If the Mac does not start macOS by itself, hold Option, choose macOS, then select it in System Settings > General > Startup Disk. This has not been tested on a real Mac. A setup that failed removes its own entry.
+
 After Finish, FinnOS is called **EFI Boot** on the Option screen. The FinnOS boot menu has no macOS entry, because its boot loader cannot start macOS from APFS.
+
+The app asks macOS whether the Mac has a T2 chip. If it gets no clear answer, it stops. The setup tool asks again right before the first disk change and refuses a FinnOS image that does not fit the Mac.
 
 On a T2 Mac the owner must first choose **No Security** in Startup Security Utility. The app shows the steps and never changes this setting. Allowing external media is not needed, because setup starts from the internal drive. For Wi-Fi and Bluetooth the app links to the [FinnOS T2 guide](https://github.com/Finn-Technologies/FinnOS/blob/main/docs/apple-t2.md). It does not export the firmware itself.
 

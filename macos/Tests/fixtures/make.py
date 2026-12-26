@@ -1,4 +1,4 @@
-"""Writes the made-up Mac used for tests and screenshots: python3 make.py FOLDER [phase] [intel|t2|t2-image]"""
+"""Writes the made-up Mac used for tests and screenshots: python3 make.py FOLDER [phase] [intel|t2|t2-image|chip-unknown]"""
 
 import json
 import sys
@@ -44,7 +44,7 @@ def main(folder, phase=None, mac="arm"):
     (folder / "intel.json").unlink(missing_ok=True)
     if intel:
         (folder / "intel.json").write_text(json.dumps(
-            {"t2": mac != "intel", "security": "full" if mac == "t2-image" else "off"}))
+            {"chip": {"intel": "none", "chip-unknown": "unknown"}.get(mac, "t2"), "security": "full" if mac == "t2-image" else "off"}))
     store = next(p for p in current["partitions"] if p["active"])
     (folder / "host.json").write_text(json.dumps({
         "arch": "arm64", "model": "Mac16,12", "targettype": "J713AP", "cpu_brand": "Apple M4", "mem_gb": 16,

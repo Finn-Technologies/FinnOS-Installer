@@ -57,16 +57,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Probe
-        run: |
-          set +e
-          sysctl hw.model machdep.cpu.brand_string kern.hv_vmm_present; csrutil status
-          system_profiler SPiBridgeDataType -json; echo "rc $?"; echo "--- text"; system_profiler SPiBridgeDataType; echo "rc $?"
-          g=8BE4DF61-93CA-11D2-AA0D-00E098032B8C
-          sudo nvram $g:BootOrder; echo "read $?"
-          sudo nvram $g:Boot7F7F=%01%00%00%00; echo "write $?"
-          sudo nvram $g:Boot7F7F; echo "read back $?"
-          sudo nvram -d $g:Boot7F7F; echo "delete $?"
       - name: Get the pinned FinnOS engine
         run: scripts/fetch-engine.sh
       - name: Test the engine

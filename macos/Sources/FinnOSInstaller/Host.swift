@@ -46,10 +46,10 @@ struct FixtureHost: Host {
     }
 
     func facts() async -> MacFacts {
-        struct Intel: Decodable { let t2: Bool; let security: StartupSecurity }
+        struct Intel: Decodable { let chip: SecurityChip; let security: StartupSecurity }
         if let intel = try? read("intel.json", as: Intel.self) {
-            return MacFacts(appleSilicon: false, processor: intel.t2 ? "Intel Core i5-1030NG7" : "Intel Core i5-7360U", hasT2: intel.t2,
-                            memory: 8 << 30, macOSVersion: intel.t2 ? "15.7" : "13.7", hasTools: true, onBattery: false,
+            return MacFacts(appleSilicon: false, processor: intel.chip == .t2 ? "Intel Core i5-1030NG7" : "Intel Core i5-7360U", chip: intel.chip,
+                            memory: 8 << 30, macOSVersion: intel.chip == .t2 ? "15.7" : "13.7", hasTools: true, onBattery: false,
                             startupSecurity: intel.security)
         }
         return MacFacts(appleSilicon: true, processor: "Apple M4", memory: 16 << 30, macOSVersion: "26.2", hasTools: true,

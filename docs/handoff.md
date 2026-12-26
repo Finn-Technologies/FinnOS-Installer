@@ -123,6 +123,8 @@ Not in the menu:
 - The EFI system partition may hold no startup files, because the Mac starts macOS from its APFS container. Setup accepts that only if the disk has an APFS partition.
 - `diskutil` numbers partitions by position and adds a 128 MiB `Apple_Boot` partition after the FinnOS partition. The app refuses a disk where a Linux partition would get a new number, and Undo removes the extra partition too.
 - Finish copies `EFI/FinnOS/grubx64.efi` to `EFI/BOOT/BOOTX64.EFI` if that name is free, so the Option screen lists FinnOS. Undo removes the copy if it is unchanged.
+- The `FinnOS` firmware entry can stay after Undo, because System Integrity Protection stops the app from removing it. Undo reports this with `entry_left`, and the app tells the user.
+- The privileged tool detects the T2 chip itself right before the first disk change. A T2 image is one whose `loader/entries` have the options below. Setup stops if the image does not fit the Mac or the Mac gives no clear answer.
 - A disk with a T2 image needs `intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000` in `options`.
 
 ## Result

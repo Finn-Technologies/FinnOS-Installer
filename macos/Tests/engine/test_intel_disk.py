@@ -107,7 +107,8 @@ class IntelDisk(unittest.TestCase):
         self.assertEqual(self.disk.boot_files(), ["EFI/BOOT/BOOTX64.EFI", "EFI/FinnOS/grubx64.efi"])
         self.assertEqual(self.disk.others(), self.others)
         self.assertTrue(self.disk.act("undo")["unconfirmed"])
-        self.assertTrue(self.disk.act("undo", confirmed=True)["ok"])
+        outcome = self.disk.act("undo", confirmed=True)
+        self.assertTrue(outcome["ok"] and outcome["entry_left"])
         self.assertAsBefore()
 
     def test_failed_setup(self):
@@ -118,7 +119,17 @@ class IntelDisk(unittest.TestCase):
         with mock.patch.object(intel.IntelSetup, "_resize", side_effect=tool.SetupError("stopped")):
             with self.assertRaisesRegex(tool.SetupError, "stopped"):
                 self.disk.act("undo")
-        self.assertTrue(self.disk.act("undo")["ok"])
+        self.assertEqual(self.disk.act("undo"), {"event": "result", "ok": True, "changed": True, "entry_left": False})
+        self.assertAsBefore()
+
+    def test_undo_remembers_the_startup_entry(self):
+        self.create()
+        self.assertTrue(self.prepare()["ok"])
+        self.write_result("status=success\nmessage=FinnOS is installed.\n")
+        with mock.patch.object(intel.IntelSetup, "_resize", side_effect=tool.SetupError("stopped")):
+            with self.assertRaisesRegex(tool.SetupError, "stopped"):
+                self.disk.act("undo", confirmed=True)
+        self.assertTrue(self.disk.act("undo", confirmed=True)["entry_left"])
         self.assertAsBefore()
 
     def test_a_failure_puts_the_disk_back(self):
@@ -176,6 +187,11 @@ class IntelDisk(unittest.TestCase):
             self.prepare()
         with intel.mounted(esp["id"], write=True) as folder:
             (folder / "EFI/FinnOS").rmdir()
+        for chip in ("t2", "unknown"):
+            self.disk.chip = chip
+            with self.subTest(chip), self.assertRaisesRegex(tool.SetupError, "T2 chip"):
+                self.prepare()
+        self.disk.chip = "none"
         (self.disk.folder / "cancel").touch()
         self.assertTrue(self.prepare()["cancelled"])
         self.assertAsBefore()

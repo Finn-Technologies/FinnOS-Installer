@@ -49,5 +49,7 @@ for style in light dark; do
     shoot intel-8-ready-to-finish status success intel
     shoot intel-9-failed status failed intel
     shoot intel-10-installed status installed intel
+    shoot intel-11-check-chip-unknown check "" chip-unknown
+    shoot intel-12-removed removed "" intel
 done
 rm -rf "$fixtures"

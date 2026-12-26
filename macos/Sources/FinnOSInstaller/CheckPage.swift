@@ -7,6 +7,10 @@ struct CheckPage: View {
     var body: some View {
         PageLayout {
             TitledSection {
+                if model.entryLeft {
+                    Notice(kind: .attention, title: "FinnOS was removed",
+                           message: "Its startup entry can stay in this Mac’s firmware, because macOS does not let apps remove it. The entry points to a file that is gone, so it cannot start anything. If the Mac does not start macOS by itself, hold Option and choose macOS. Then select it in System Settings > General > Startup Disk.")
+                }
                 summary
             } heading: {
                 HStack(spacing: 16) {

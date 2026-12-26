@@ -241,6 +241,47 @@ class IntelRules(unittest.TestCase):
         self.assertNotIn(intel.T2_OPTIONS, entry)
         self.assertIn(intel.T2_OPTIONS, intel.loader_entry("SETUP", t2=True))
 
+    def test_security_chip(self):
+        def chip(output, code=0, model="MacBookPro14,1", model_code=0):
+            def run(command, **_):
+                if command[0].endswith("sysctl"):
+                    return subprocess.CompletedProcess(command, model_code, model + "\n", "")
+                if output is None:
+                    raise FileNotFoundError(command[0])
+                return subprocess.CompletedProcess(command, code, output, "")
+            return intel.security_chip(run)
+
+        def report(name):
+            return json.dumps({"SPiBridgeDataType": [{"ibridge_model_name": name}]})
+        none = '{"SPiBridgeDataType": []}'
+        self.assertEqual(chip(none), "none")
+        self.assertEqual(chip(report("Apple T1 Security Chip")), "none")
+        self.assertEqual(chip(report("Apple T2 Security Chip")), "t2")
+        self.assertEqual(chip(None), "unknown")
+        self.assertEqual(chip(none, code=1), "unknown")
+        for output in ("", "{}", "[]", "Controller:", '{"SPiBridgeDataType": null}', report("Apple T3")):
+            self.assertEqual(chip(output), "unknown", output)
+        self.assertEqual(chip(none, model_code=1), "unknown")
+        self.assertEqual(chip(None, model="MacBookAir9,1"), "t2")
+        self.assertEqual(chip(none, model="MacBookAir9,1"), "t2")
+
+    def test_image_has_to_fit_the_chip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entries = Path(folder) / "loader/entries"
+            entries.mkdir(parents=True)
+            for t2 in (False, True):
+                (entries / "01-finnos.conf").write_text(f"options {intel.T2_OPTIONS if t2 else ''}quiet\n")
+                image = Path(folder) / "image.tar"
+                subprocess.run(["/usr/bin/tar", "-cf", str(image), "-C", folder, "loader"], check=True)
+                for chip in ("t2", "none", "unknown"):
+                    setup = intel.IntelSetup(tool.Store(Path(folder) / "state"))
+                    setup.chip = lambda: chip
+                    if chip == ("t2" if t2 else "none"):
+                        self.assertIs(setup._check_chip(image), t2)
+                    else:
+                        with self.assertRaisesRegex(tool.SetupError, "T2 chip.*Nothing was changed"):
+                            setup._check_chip(image)
+
     def test_result(self):
         self.assertEqual(intel.parse_result("status=success\r\nmessage=a=b\r\nnew=1\n"),
                          {"status": "success", "message": "a=b", "warning": ""})

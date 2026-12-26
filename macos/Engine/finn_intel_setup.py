@@ -41,6 +41,12 @@ IMAGE_FILES = {
 }
 # The live system of the T2 image needs these, as `finn-macbook-setup t2-boot --params` prints them.
 T2_OPTIONS = "intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000 "
+# The models in support.apple.com/103265. The list is complete, because Apple makes no new Intel Macs.
+T2_MODELS = {
+    "MacBookAir8,1", "MacBookAir8,2", "MacBookAir9,1", "MacBookPro15,1", "MacBookPro15,2", "MacBookPro15,3",
+    "MacBookPro15,4", "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,3", "MacBookPro16,4", "Macmini8,1",
+    "iMac20,1", "iMac20,2", "iMacPro1,1", "MacPro7,1",
+}
 LOADER = "default finnos-setup.conf\ntimeout 0\neditor no\nconsole-mode max\n"
 SCRIPT = HERE / "finnos-setup.sh"
 
@@ -186,6 +192,30 @@ def _command(*command):
     return result.stdout
 
 
+def security_chip(run=subprocess.run):
+    """"t2", "none" or "unknown". Only a report that could be read counts as proof of a Mac without a T2 chip."""
+    try:
+        model = run(["/usr/sbin/sysctl", "-n", "hw.model"], capture_output=True, text=True)
+        if model.returncode == 0 and model.stdout.strip() in T2_MODELS:
+            return "t2"
+        report = run(["/usr/sbin/system_profiler", "SPiBridgeDataType", "-json"], capture_output=True, text=True)
+        if report.returncode or model.returncode or not model.stdout.strip():
+            return "unknown"
+        chips = json.loads(report.stdout)["SPiBridgeDataType"]
+        texts = [" ".join(v for v in chip.values() if isinstance(v, str)) for chip in chips]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "unknown"
+    if any(re.search(r"\bT2\b|\biBridge2,", text) for text in texts):
+        return "t2"
+    return "none" if all(re.search(r"\bT1\b|\biBridge1,", text) for text in texts) else "unknown"
+
+
+def is_t2_image(image):
+    """FinnOS puts these options into every boot menu of its T2 image."""
+    menus = subprocess.run(["/usr/bin/tar", "-xOf", str(image), "loader/entries/*.conf"], capture_output=True)
+    return T2_OPTIONS.strip().encode() in menus.stdout
+
+
 def digest(path):
     sha = hashlib.sha256()
     with open(path, "rb", buffering=0) as source:
@@ -198,6 +228,8 @@ def digest(path):
 
 
 class IntelSetup(base.Setup):
+    chip = staticmethod(security_chip)
+
     def status(self):
         report = super().status()
         report["layout"]["problems"] += layout_problems(report["layout"])
@@ -241,7 +273,8 @@ class IntelSetup(base.Setup):
             if Path(request["cancel"]).exists():
                 return {"event": "result", "ok": False, "cancelled": True, "changed": False}
             self._check(request, self.layout())
-            return self._install(request, layout, table, image)
+            t2 = self._check_chip(image)
+            return self._install(request, layout, table, image, t2)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -256,6 +289,16 @@ class IntelSetup(base.Setup):
             raise SetupError("This size is too small for FinnOS. Nothing was changed.")
         if layout["shrinkable"] is None or size + SETUP_SIZE > layout["shrinkable"]:
             raise SetupError("macOS cannot release this much space. Nothing was changed.")
+
+    def _check_chip(self, image):
+        """Asks the Mac itself, whatever the app found. The wrong image has no driver for the built-in keyboard."""
+        chip = self.chip()
+        if chip not in ("t2", "none"):
+            raise SetupError("This Mac did not report whether it has a T2 chip. Nothing was changed.")
+        if is_t2_image(image) != (chip == "t2"):
+            raise SetupError("This Mac has a T2 chip and needs the FinnOS image for it. Nothing was changed." if chip == "t2"
+                             else "This FinnOS image is only for Macs with a T2 chip. Nothing was changed.")
+        return chip == "t2"
 
     def _check_boot_files(self, esp):
         if str(base.info(esp["id"]).get("FilesystemType")).lower() != "msdos":
@@ -274,7 +317,7 @@ class IntelSetup(base.Setup):
     def _esp(self, layout):
         return next(p for p in layout["partitions"] if p["type"].lower() in EFI)
 
-    def _install(self, request, layout, table, image):
+    def _install(self, request, layout, table, image, t2):
         store = next(p for p in layout["partitions"] if p["active"])
         state = {
             "version": 1, "platform": "intel", "phase": "installing", "disk": layout["disk"], "user": request["user"],
@@ -284,7 +327,7 @@ class IntelSetup(base.Setup):
         try:
             self._make_partitions(state, layout, store, request["size_bytes"])
             self.events.send(event="step", step=3)
-            self._write_files(state, table["disk"], image, request.get("t2") is True)
+            self._write_files(state, table["disk"], image, t2)
             self.events.send(event="step", step=4)
             self._verify(state, table["disk"])
         except Exception as error:
@@ -440,15 +483,20 @@ class IntelSetup(base.Setup):
         layout = self.layout()
         self._owned(state, layout)
         outcome = self.result(state, layout)
-        if not request.get("confirmed") and not (outcome and outcome["status"] == "failed"):
+        # A failed setup takes its own startup entry back.
+        installed = False
+        if not (outcome and outcome["status"] == "failed"):
             with mounted(self._esp(layout)["id"]) as folder:
-                started = (folder / "EFI/FinnOS").exists()
-            if started or state["phase"] == "installed":
+                installed = (folder / "EFI/FinnOS").exists() or state["phase"] == "installed"
+            if installed and not request.get("confirmed"):
                 return {"event": "result", "ok": False, "changed": False, "unconfirmed": True,
                         "message": "FinnOS may be installed. Confirm the removal first."}
+        # Kept for a second try, when the files that show it are gone.
+        state["entry_left"] = installed or state.get("entry_left", False)
+        self.store.save(state)
         self._remove_everything(state)
         self.store.clear()
-        return {"event": "result", "ok": True, "changed": True}
+        return {"event": "result", "ok": True, "changed": True, "entry_left": state["entry_left"]}
 
     def _reopen(self, action):
         self.store.open()
