@@ -1,0 +1,154 @@
+# Setup hand-off
+
+An installer app prepares the disk, then starts the FinnOS live system once. There, [`shared/finnos-setup.sh`](../shared/finnos-setup.sh) installs FinnOS and leaves a result for the app. This page is the contract between the two. It covers PCs that start with UEFI and FinnOS 0.0.3 for x86_64. The Mac app does not use it: Apple silicon has its own [way to start another system](../macos/README.md#how-it-works).
+
+## What the app prepares
+
+| Partition | Type | Contents |
+| :--- | :--- | :--- |
+| FinnOS | Linux filesystem, `0fc63daf-8483-4772-8e79-3d69d8477de4` | Empty, with no signature that `blkid -p` recognizes. At least 20 GiB. |
+| Setup | Basic data, `ebd0a0a2-b9e5-4433-87c0-68b6b72699c7` | FAT32, 3 GiB, label `FINNSETUP` |
+
+Both are on the GPT disk that holds the EFI system partition FinnOS will share. The space comes only from the partition or free space the user chose.
+
+The setup partition holds:
+
+```
+EFI/BOOT/BOOTX64.EFI                   from the FinnOS image
+finn/boot/x86_64/vmlinuz-linux         from the FinnOS image
+finn/boot/x86_64/initramfs-linux.img   from the FinnOS image
+finn/x86_64/airootfs.sfs               from the FinnOS image
+finn/x86_64/airootfs.sha512            from the FinnOS image
+loader/loader.conf
+loader/entries/finnos-setup.conf
+finnos-setup/finnos-setup.sh           the shared script, with LF line endings
+finnos-setup/plan.conf
+```
+
+In the FinnOS 0.0.3 image the first file is named `EFI/BOOT/BOOTx64.EFI`. That matters on systems where file names are case-sensitive.
+
+The image is the pinned FinnOS release. Check its SHA-256 before the disk changes, and check each copied file against its source.
+
+`loader.conf`:
+
+```
+default finnos-setup.conf
+timeout 0
+editor no
+console-mode max
+```
+
+`finnos-setup.conf`, with `SETUP` as the setup partition's GUID in lower case. `options` is one line:
+
+```
+title   Install FinnOS next to Windows
+linux   /finn/boot/x86_64/vmlinuz-linux
+initrd  /finn/boot/x86_64/initramfs-linux.img
+options archisobasedir=finn archisodevice=/dev/disk/by-partuuid/SETUP copytoram=y checksum=y cow_spacesize=25% console=tty0 systemd.firstboot=off systemd.show_status=no quiet loglevel=1 vt.global_cursor_default=0 systemd.run_success_action=none systemd.run_failure_action=none "systemd.run=/bin/bash -c 'mkdir -p /run/finnos-setup/media && mount -o ro /dev/disk/by-partuuid/SETUP /run/finnos-setup/media && cp -r /run/finnos-setup/media/finnos-setup /run/finnos-setup/tool && umount /run/finnos-setup/media && exec bash /run/finnos-setup/tool/finnos-setup.sh'"
+```
+
+The title can name the system the app runs on. `HandoffFiles.cs` in the Windows app is the reference for these files.
+
+## plan.conf
+
+UTF-8 text with one `key=value` per line. Empty lines and lines that start with `#` are ignored. Upper and lower case do not matter, and CRLF is accepted.
+
+```
+version=1
+disk=<disk GUID>
+esp=<GUID of the EFI system partition to share>
+root=<GUID of the FinnOS partition>
+setup=<GUID of the setup partition>
+partition=<GUID> <first byte> <size in bytes>
+partition=...
+```
+
+- All keys are required. An unknown key or another version stops setup.
+- `partition` lists every partition on the disk, read back after the app's last change. Setup stops if one was added, removed, moved or resized since.
+- The list includes `esp`, `root` and `setup`, which are three different partitions.
+- Raise `version` when the meaning of a key changes. Each app ships its own copy of the script, so the two always match.
+
+### Partition numbers
+
+Windows renumbers all partitions by position when one is added or removed. Many GRUB loaders, such as Debian's and Arch's, find their system by number and stop at a GRUB prompt after that. The Windows app refuses such a disk when the number would change. It can only read the EFI system partition, so it does not see a Linux system that names `/dev/sda5` in its own files.
+
+An app on another system must keep the number of every existing partition. Give new partitions unused numbers and never sort the table.
+
+## Starting setup
+
+1. Add a firmware entry named exactly `FinnOS Setup` for `\EFI\BOOT\BOOTX64.EFI` on the setup partition. Do not add it to `BootOrder`.
+2. Save the entry number, so the app can find it again.
+3. Set `BootNext` to it.
+4. Restart when the user says so.
+
+`BootNext` works for one startup. If setup does not start or finish, the PC starts the same system as before. Before removing the entry, check that it still has that name, because another tool can reuse the number.
+
+On Linux, `efibootmgr --create` also adds the entry to `BootOrder`. Use `--create-only`, then `--bootnext`.
+
+## What setup does
+
+1. Checks the plan against the disk. It stops unless the disk is GPT, `esp` is an EFI system partition, and `root` is an empty Linux partition.
+2. Backs up all firmware entries and `BootOrder`, every file on the EFI system partition, and any BIOS boot code on the disk.
+3. Makes every other partition on every disk read-only until the restart.
+4. Formats `root`, installs FinnOS into it, and adds `EFI/FinnOS` to the EFI system partition.
+5. Builds the boot menu. See below. The FinnOS loader finds its system by file system UUID, so it still starts when partition numbers change.
+6. Compares the backups. It restores what changed and stops if that fails.
+7. Puts the new FinnOS entry first in `BootOrder`. The other entries keep their numbers, contents and order.
+8. Writes the result and restarts.
+
+If a step fails, setup removes its firmware entry and puts back everything outside the FinnOS partition except `EFI/FinnOS`. The app removes that folder with Undo.
+
+The backup is kept in memory. Setup stops before writing if the EFI system partition is too large for that: it needs 1.25 times the size of its files plus 768 MiB of available memory. Some Linux systems keep their kernels there, so an app should check this first.
+
+### Boot menu
+
+The menu is shown for 10 seconds, then FinnOS starts. It contains:
+
+- FinnOS and its recovery.
+- Windows Boot Manager, if it is on the shared EFI system partition.
+- Each system with a firmware entry whose boot loader exists on a connected GPT disk, under the name the firmware uses. Its own boot loader starts it, so kernel updates and encryption keep working.
+- Boot loaders on the shared EFI system partition that have no firmware entry: shim, GRUB, systemd-boot, rEFInd and Limine.
+- Linux systems `os-prober` finds that none of the boot loaders above mentions.
+
+Not in the menu:
+
+- macOS. GRUB cannot start it from APFS. Setup reports this as a warning, and the user holds Option at startup instead.
+- Firmware entries for network startup, removable devices and MBR disks. They stay in the firmware's own menu.
+- Linux systems without a boot loader on an EFI system partition that `os-prober` cannot read, such as encrypted ones.
+
+## Result
+
+Setup writes two files into `finnos-setup` on the setup partition. `install.log` has the details, with the generated FinnOS password removed. `result.txt` has one `key=value` per line:
+
+```
+status=success
+message=FinnOS is installed.
+warning=macOS is not in the FinnOS boot menu. Hold Option while the Mac starts to choose it.
+```
+
+| Key | Value |
+| :--- | :--- |
+| `status` | `success` or `failed` |
+| `message` | One or more sentences to show the user |
+| `warning` | Only with `success`, and only if a system could not be added to the menu |
+
+Ignore unknown keys. A file without a valid `status` counts as no result.
+
+| Setup partition | `result.txt` | `EFI/FinnOS` | State in the app |
+| :--- | :--- | :--- | :--- |
+| Present | `success` | Any | Installed |
+| Present | `failed` | Any | Failed |
+| Present | None | Missing | Restart to install |
+| Present | None | Present | Check whether FinnOS works |
+| Missing | None | Present | Installed |
+| Missing | None | Missing | Interrupted |
+
+This applies once the app has finished preparing. Before that, the state is always Interrupted.
+
+## Cleaning up
+
+**Finish**, after a success: delete the download, remove the `FinnOS Setup` entry, delete the setup partition, then grow the chosen partition into the space next to it.
+
+**Undo**, after anything else: remove the `FinnOS Setup` entry and `EFI/FinnOS`, delete the FinnOS and setup partitions, then return the space. Before deleting a partition, check that its GUID, type, position and size are the ones the app created. If one differs, delete nothing. If setup left no result but `EFI/FinnOS` exists, ask the user first, because FinnOS may work.
+
+On its first start, FinnOS 0.0.3 grows its own partition if that is the last one on the disk and more than 64 MiB after it is free. Its size then no longer matches what the app created, so Undo refuses. To keep the size the user chose, do not leave free space behind the FinnOS partition at the end of the disk.

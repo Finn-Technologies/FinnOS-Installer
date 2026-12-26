@@ -17,12 +17,13 @@ public static class LayoutPlanner
     public const long WindowsReserve = 10 * ByteSize.GiB;
     private const long PreferredFinnSize = 64 * ByteSize.GiB;
 
-    public static SpaceLimits GetLimits(WindowsVolume windows)
+    /// <param name="pending">Space on the Windows drive that will be used before the disk changes.</param>
+    public static SpaceLimits GetLimits(WindowsVolume windows, long pending = 0)
     {
         long byFreeSpace = windows.FreeSpace - WindowsReserve;
         long byLayout = windows.Partition.Size - windows.MinimumSize;
         // One MiB at each end covers partitions that do not start on a MiB boundary.
-        long maximum = Math.Min(byFreeSpace, byLayout) - SetupSize - 2 * ByteSize.MiB;
+        long maximum = Math.Min(byFreeSpace, byLayout) - pending - SetupSize - 2 * ByteSize.MiB;
         maximum = Math.Max(0, maximum / ByteSize.GiB * ByteSize.GiB);
         long suggested = Math.Clamp(maximum / 2 / ByteSize.GiB * ByteSize.GiB,
             MinimumFinnSize, PreferredFinnSize);

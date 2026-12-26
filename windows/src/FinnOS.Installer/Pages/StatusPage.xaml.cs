@@ -34,14 +34,13 @@ public sealed partial class StatusPage : Page
                 Show("SuccessIconStyle", "FinnOS is installed",
                     "Choose FinnOS or Windows each time the PC starts. Finish removes the temporary setup files and gives " +
                     $"{ByteSize.Format(LayoutPlanner.SetupSize)} back to Windows.", "Finish");
+                if (situation.Message != "") ShowProblem(InfoBarSeverity.Warning, "Check your other systems", situation.Message);
                 break;
             case SetupStatus.Failed:
                 Undo.Visibility = Visibility.Collapsed;
                 Show("ErrorIconStyle", "FinnOS was not installed",
                     "Windows is still in place. Undo removes the FinnOS partitions and gives the space back to Windows.", "Undo");
-                Problem.Title = "Setup stopped";
-                Problem.Message = situation.Message;
-                Problem.IsOpen = true;
+                ShowProblem(InfoBarSeverity.Error, "Setup stopped", situation.Message);
                 break;
             case SetupStatus.Unconfirmed:
                 Undo.Content = "Remove FinnOS";
@@ -64,6 +63,14 @@ public sealed partial class StatusPage : Page
         Heading.Text = heading;
         Detail.Text = detail;
         Primary.Content = action;
+    }
+
+    private void ShowProblem(InfoBarSeverity severity, string title, string message)
+    {
+        Problem.Severity = severity;
+        Problem.Title = title;
+        Problem.Message = message;
+        Problem.IsOpen = true;
     }
 
     private async void OnPrimary(object sender, RoutedEventArgs e)
@@ -133,9 +140,7 @@ public sealed partial class StatusPage : Page
         {
             App.Log(error);
             await RefreshAsync();
-            Problem.Title = "That did not work";
-            Problem.Message = error.Message;
-            Problem.IsOpen = true;
+            ShowProblem(InfoBarSeverity.Error, "That did not work", error.Message);
             return false;
         }
         finally

@@ -15,11 +15,17 @@ public sealed class SetupEngine(
 {
     public const string BootEntryName = "FinnOS Setup";
     private const string SetupLabel = "FINNSETUP";
+    // Windows keeps writing to its drive while the download runs.
+    private const long DownloadMargin = ByteSize.GiB;
     private const string LoaderPath = @"\EFI\BOOT\BOOTX64.EFI";
 
     private readonly SetupStateStore states = new(dataFolder);
 
     public Preflight Preflight { get; } = new(storage, firmware, system);
+
+    /// <summary>Checks the PC and leaves room for the download, so the largest size offered still fits after it.</summary>
+    public PreflightReport Check() =>
+        Preflight.Run(ImageDownloader.GetRemaining(Release.Current, dataFolder) + DownloadMargin);
 
     /// <summary>Works out where a previous run left off.</summary>
     public SetupSituation GetSituation()
@@ -45,7 +51,7 @@ public sealed class SetupEngine(
         if (File.Exists(source)) File.Copy(source, log, overwrite: true);
         return HandoffResult.Parse(File.ReadAllText(resultPath)) switch
         {
-            { Succeeded: true } => new(SetupStatus.Installed, LogPath: log),
+            { Succeeded: true } done => new(SetupStatus.Installed, done.Warning, log),
             { } failed => new(SetupStatus.Failed, failed.Message, log),
             null => new(unreported, LogPath: log),
         };

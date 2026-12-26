@@ -9,10 +9,15 @@ namespace FinnOS.Installer.Pages;
 public sealed partial class CheckPage : Page
 {
     private PreflightReport? report;
+    private long? chosen;
 
     public CheckPage() => InitializeComponent();
 
-    protected override async void OnNavigatedTo(NavigationEventArgs e) => await CheckAsync();
+    protected override async void OnNavigatedTo(NavigationEventArgs e)
+    {
+        chosen = e.Parameter as long?;
+        await CheckAsync();
+    }
 
     private async void OnCheckAgain(object sender, RoutedEventArgs e) => await CheckAsync();
 
@@ -32,7 +37,7 @@ public sealed partial class CheckPage : Page
                 App.Window.Show(typeof(StatusPage), situation);
                 return;
             }
-            report = await Task.Run(App.Engine.Preflight.Run);
+            report = await Task.Run(App.Engine.Check);
             // Problems come first, so they are visible without scrolling.
             Results.ItemsSource = report.Checks.OrderBy(c => c.Passed).Select(c => new CheckRow(c)).ToList();
             ResultsHeader.Visibility = Visibility.Visible;
@@ -52,7 +57,8 @@ public sealed partial class CheckPage : Page
         if (!Next.IsEnabled) Again.Visibility = Visibility.Visible;
     }
 
-    private void OnNext(object sender, RoutedEventArgs e) => App.Window.Show(typeof(SpacePage), report);
+    private void OnNext(object sender, RoutedEventArgs e) => App.Window.Show(
+        typeof(SpacePage), chosen is { } size ? new InstallChoice(report!, size) : report);
 
     private async void OnHelp(object sender, RoutedEventArgs e)
     {

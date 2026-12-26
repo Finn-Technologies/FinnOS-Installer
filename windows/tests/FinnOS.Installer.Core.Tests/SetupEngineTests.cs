@@ -36,6 +36,47 @@ public sealed class SetupEngineTests : IDisposable
         Assert.Equal(SetupStatus.WaitingForRestart, engine.GetSituation().Status);
     }
 
+    [Theory]
+    [InlineData("grubx64.efi", "\0(,gpt4)/boot/grub\0", false)]
+    [InlineData("grubx64.efi", "\0(,gpt2)/boot/grub\0", true)]
+    [InlineData("grubx64.efi", "\0(hd0,gpt4)\0", true)]
+    [InlineData("grub.cfg", "configfile (hd0,gpt4)/boot/grub/grub.cfg", false)]
+    [InlineData("grub.cfg", "search.fs_uuid 1234 root hd0,gpt4", true)]
+    public void Refuses_loaders_that_the_new_partition_numbers_would_break(string file, string content, bool ready)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(pc.EfiFolder, "EFI", "debian")).FullName;
+        File.WriteAllText(Path.Combine(folder, file), content);
+
+        Assert.Equal(ready, engine.Preflight.Run().CanInstall);
+        if (ready) return;
+        Assert.Throws<SetupException>(Prepare);
+        Assert.Equal(original, pc.Table);
+    }
+
+    [Fact]
+    public void The_largest_size_still_fits_after_the_download()
+    {
+        long largest = engine.Check().Limits!.Maximum;
+        pc.FreeSpace -= Release.Current.Size + ByteSize.GiB / 2;
+
+        engine.ChangeDisk("finnos.iso", largest, new Progress<SetupProgress>(), new SetupCancellation());
+
+        Assert.Equal(SetupStatus.WaitingForRestart, engine.GetSituation().Status);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".part")]
+    public void Space_is_not_reserved_twice_for_a_saved_download(string suffix)
+    {
+        long before = engine.Check().Limits!.Maximum;
+        Directory.CreateDirectory(pc.DataFolder);
+        using (var file = File.Create(Path.Combine(pc.DataFolder, Release.Current.FileName + suffix)))
+            file.SetLength(Release.Current.Size);
+
+        Assert.True(engine.Check().Limits!.Maximum > before);
+    }
+
     [Fact]
     public void The_plan_lists_every_partition()
     {
@@ -97,7 +138,8 @@ public sealed class SetupEngineTests : IDisposable
     public void Finish_keeps_FinnOS_and_returns_the_setup_space()
     {
         Prepare();
-        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\nmessage=Done\n");
+        File.WriteAllText(Path.Combine(SetupFolder, "result.txt"), "status=success\nmessage=Done\nwarning=Check macOS\n");
+        Assert.Equal("Check macOS", engine.GetSituation().Message);
         var finn = pc.Table.Single(p => p.Type == PartitionInfo.LinuxFilesystem);
         long before = pc.Table.Single(p => p.DriveLetter == 'C').Size;
 

@@ -8,6 +8,13 @@ public sealed class ImageDownloader(HttpClient http, TimeSpan? stallLimit = null
 {
     private readonly TimeSpan stallLimit = stallLimit ?? TimeSpan.FromSeconds(30);
 
+    /// <summary>How much disk space the download still needs.</summary>
+    public static long GetRemaining(Release release, string folder)
+    {
+        string target = Path.Combine(folder, release.FileName);
+        return Math.Max(0, release.Size - Math.Max(SizeOf(target), SizeOf(target + ".part")));
+    }
+
     /// <summary>Downloads the image, resuming a partial file, and verifies it before returning.</summary>
     public async Task<string> DownloadAsync(
         Release release, string folder, IProgress<double> progress, CancellationToken cancel)

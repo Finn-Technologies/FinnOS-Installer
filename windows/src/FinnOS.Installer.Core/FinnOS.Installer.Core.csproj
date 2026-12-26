@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Management" Version="10.0.0" />
-    <EmbeddedResource Include="Handoff\finnos-setup.sh" LogicalName="finnos-setup.sh" />
+    <EmbeddedResource Include="..\..\..\shared\finnos-setup.sh" LogicalName="finnos-setup.sh" />
     <InternalsVisibleTo Include="FinnOS.Installer.Core.Tests" />
   </ItemGroup>
 </Project>
