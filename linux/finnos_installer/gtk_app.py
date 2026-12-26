@@ -130,7 +130,12 @@ class DiskBar(Gtk.Widget):
         super().__init__(accessible_role=Gtk.AccessibleRole.IMG, hexpand=True)
         self.parts: list[tuple[int, Gtk.Widget, Gtk.Widget | None]] = []
         self.legend = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE, column_spacing=18, max_children_per_line=6, css_classes=["legend"], visible=False
+            can_focus=False,
+            selection_mode=Gtk.SelectionMode.NONE,
+            column_spacing=18,
+            max_children_per_line=6,
+            css_classes=["legend"],
+            visible=False,
         )
         self.keys: list[Gtk.Widget] = []
 

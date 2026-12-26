@@ -6,13 +6,13 @@ Native apps that install [FinnOS](https://github.com/Finn-Technologies/FinnOS) n
 | :--- | :--- | :--- |
 | [Windows](windows/README.md) | WinUI 3 | Works |
 | [macOS](macos/README.md) | SwiftUI | The app exists but cannot install yet. FinnOS 0.0.3 has no files for Apple silicon. |
-| Linux (Fedora, Arch, Debian) | GTK or Qt, depending on the desktop | In progress |
+| [Linux](linux/README.md) (Fedora, Arch, Debian) | GTK or Qt, depending on the desktop | Works in virtual machines. Not tested on a real PC. |
 
 All three have the same pages, wording and layout, built from each system's own controls.
 
 ## How it works
 
-On Windows, and on Linux once that app is ready:
+On Windows and Linux:
 
 1. **Check** that the PC can run FinnOS.
 2. **Choose space** for FinnOS.
@@ -33,7 +33,7 @@ Back up important files anyway. A power cut or a failing drive during a disk cha
 | :--- | :--- |
 | [`windows/`](windows/README.md) | Windows app and its tests |
 | [`macos/`](macos/README.md) | macOS app and its tests |
-| `linux/` | Linux app, in progress |
+| [`linux/`](linux/README.md) | Linux app and its tests |
 | `shared/finnos-setup.sh` | Installs FinnOS after the restart. The PC apps embed it. |
 | `shared/tests/` | Tests for that script |
 | [`docs/design.md`](docs/design.md) | Pages, wording, states and safety rules for all apps |
