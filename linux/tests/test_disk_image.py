@@ -491,7 +491,7 @@ class Ext4Image(DiskImage):
     def test_shrink_then_undo(self):
         source = self.source(True)
         self.assertTrue(source.offline)
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         self.assertEqual(disks.read(self.loop), self.before)
         self.assertEqual(self.firmware.order, "0003,0000")
         found = self.engine.situation()
@@ -508,7 +508,7 @@ class Ext4Image(DiskImage):
         self.assert_undone()
 
     def test_shrink_then_finish(self):
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         with self.stopped():
             self.shrink_all()
         self.write_setup("result.txt", "version=1\nstatus=success\n")
@@ -522,17 +522,17 @@ class Ext4Image(DiskImage):
         self.assert_files_unchanged()
 
     def test_undo_before_the_restart_and_between_starts(self):
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         self.engine.undo()
         self.assert_undone()
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         with self.stopped():
             self.start_setup()
         self.engine.undo()
         self.assert_undone()
 
     def test_other_changes_of_the_startup_order_stay(self):
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         with self.stopped():
             self.start_setup()
         self.firmware.entries["0005"] = "Boot0005* New"
@@ -573,7 +573,7 @@ class Ext4Image(DiskImage):
         ):
             with self.subTest(refuse.__name__):
                 self.firmware.next = "0003"
-                self.prepare(True, 40 * GIB)
+                self.prepare(True, 120 * GIB)
                 with self.stopped():
                     state = refuse()
                 self.assertEqual(state.phase, shrink.FAILED)
@@ -588,7 +588,7 @@ class Ext4Image(DiskImage):
 
     def test_grown_again_after_the_shrink(self):
         """Some systems make their file system as large as the partition at each start."""
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         with self.stopped(), self.stop_at("finnos_installer.engine.disk.replace_table", 0, before=True):
             self.start_setup()
             with self.assertRaises(Killed):
@@ -632,7 +632,7 @@ class Ext4Image(DiskImage):
             f"{engine}.firmware.restore_order": 0,
             f"{engine}.firmware.select_setup": 0,
         }
-        self.prepare(True, 40 * GIB)
+        self.prepare(True, 120 * GIB)
         with self.stopped(), contextlib.ExitStack() as stack:
             seen = {target: stack.enter_context(self.stop_at(target, 99, True)) for target in counts}
             self.shrink_all()
@@ -645,7 +645,7 @@ class Ext4Image(DiskImage):
                 for before in (True, False):
                     with self.subTest(target=target, number=number, before=before):
                         self.firmware.next = "0003"
-                        self.prepare(True, 40 * GIB)
+                        self.prepare(True, 120 * GIB)
                         with self.stopped():
                             with self.stop_at(target, number, before), self.assertRaises(Killed):
                                 self.shrink_all()
@@ -662,7 +662,7 @@ class Ext4Image(DiskImage):
             for before in (True, False):
                 with self.subTest(target=target, before=before):
                     self.firmware.next = "0003"
-                    self.prepare(True, 40 * GIB)
+                    self.prepare(True, 120 * GIB)
                     with self.stopped():
                         self.shrink_all()
                     with self.stop_at(f"finnos_installer.engine.{target}", 0, before), self.assertRaises(Killed):
