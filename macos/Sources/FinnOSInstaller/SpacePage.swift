@@ -34,7 +34,7 @@ struct SpacePage: View {
                         Stepper("", value: size(limits), in: limits.minimum...limits.maximum).labelsHidden()
                             .accessibilityLabel("Space for FinnOS")
                     }
-                    Row(title: "macOS keeps", detail: "\(Format.size((layout.free ?? 0) - chosen)) of it stays free.",
+                    Row(title: "macOS keeps", detail: "\(Format.size((layout.free ?? 0) - chosen)) of it stays free.\(model.isIntel ? " Setup also borrows 3 GB until FinnOS is installed." : "")",
                         symbol: "macwindow") {
                         Text(Format.size(macOS.size - chosen)).foregroundStyle(.secondary)
                     }

@@ -5,22 +5,26 @@ struct ReviewPage: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        if let report = model.report, let layout = report.layout, let release = report.release, let macOS = layout.macOS {
+        if let report = model.report, let layout = report.layout, let version = report.version, let macOS = layout.macOS {
             let chosen = SpaceLimits.bytes(model.size)
             PageLayout {
                 TitledSection(name: "What changes") {
                     if let problem = model.planProblem {
                         Notice(kind: .failed, title: "This size cannot be used", message: problem)
                     }
-                    RowLabel(title: "macOS", detail: "Shrinks from \(Format.size(macOS.size)) to \(Format.size(macOS.size - chosen)).",
+                    RowLabel(title: "macOS", detail: "Shrinks from \(Format.size(macOS.size)) to \(Format.size(macOS.size - chosen)).\(model.isIntel ? " Setup also borrows 3 GB until FinnOS is installed." : "")",
                              symbol: "macwindow")
-                    RowLabel(title: "FinnOS", detail: finnOS(release, chosen), symbol: "arrow.down.to.line")
+                    RowLabel(title: "FinnOS", detail: finnOS(version, report.downloadSize, chosen), symbol: "arrow.down.to.line")
                     RowLabel(title: "Startup",
-                             detail: "FinnOS becomes the startup disk. To choose macOS, hold the power button when the Mac starts.",
+                             detail: model.isIntel
+                                 ? "FinnOS should start by default once it is installed. To choose macOS, hold Option when the Mac starts."
+                                 : "FinnOS becomes the startup disk. To choose macOS, hold the power button when the Mac starts.",
                              symbol: "power")
-                    RowLabel(title: "Security",
-                             detail: "You allow FinnOS once in macOS Recovery. That lowers startup security for FinnOS only. The setting for macOS stays the same.",
-                             symbol: "lock.shield")
+                    if !model.isIntel {
+                        RowLabel(title: "Security",
+                                 detail: "You allow FinnOS once in macOS Recovery. That lowers startup security for FinnOS only. The setting for macOS stays the same.",
+                                 symbol: "lock.shield")
+                    }
                     if !names(layout).isEmpty {
                         RowLabel(title: "Other systems", detail: "\(names(layout)): no changes.", symbol: "square.split.2x1")
                     }
@@ -38,13 +42,13 @@ struct ReviewPage: View {
                 Spacer()
                 Button("Prepare FinnOS", action: model.install)
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.agreed || model.plan?.valid != true)
+                    .disabled(!model.canPrepare)
             }
         }
     }
 
-    private func finnOS(_ release: MacRelease, _ chosen: Int64) -> String {
-        var text = "\(release.tag) is downloaded (\(Format.size(release.downloadSize))) and installed in its own \(Format.size(chosen))."
+    private func finnOS(_ version: String, _ download: Int64, _ chosen: Int64) -> String {
+        var text = "\(version) is downloaded (\(Format.size(download))) and installed in its own \(Format.size(chosen))."
         if let plan = model.plan {
             let startup = Int64(plan.stubGib * Double(1 << 30)) + plan.espMib << 20
             text += " \(Format.size(startup)) of that is for starting up."
@@ -53,6 +57,9 @@ struct ReviewPage: View {
     }
 
     private func maturity(_ report: PreflightReport) -> String {
+        if model.isIntel {
+            return "An installation on a physical Intel Mac has not been verified yet. Some parts of this Mac, such as Wi-Fi or sound, may need extra steps in FinnOS or may not work."
+        }
         let board = report.inspection?.boardSupport
         let start = board.map { "Support for \($0.name) is \($0.supportTier == "Supported" ? "available" : $0.supportTier.lowercased()), and an installation on a physical Mac has not been verified yet." } ?? ""
         return [start, board?.notes ?? ""].filter { !$0.isEmpty }.joined(separator: " ")

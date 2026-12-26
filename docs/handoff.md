@@ -1,6 +1,6 @@
 # Setup hand-off
 
-An installer app prepares the disk, then starts the FinnOS live system once. There, [`shared/finnos-setup.sh`](../shared/finnos-setup.sh) installs FinnOS and leaves a result for the app. This page is the contract between the two. It covers PCs that start with UEFI and FinnOS 0.0.3 for x86_64. The Mac app does not use it: Apple silicon has its own [way to start another system](../macos/README.md#how-it-works).
+An installer app prepares the disk, then starts the FinnOS live system once. There, [`shared/finnos-setup.sh`](../shared/finnos-setup.sh) installs FinnOS and leaves a result for the app. This page is the contract between the two. It covers PCs that start with UEFI and FinnOS 0.0.3 for x86_64. Intel Macs use it too, with the [differences below](#intel-macs). Apple silicon does not: it has its own [way to start another system](../macos/README.md#how-it-works).
 
 ## What the app prepares
 
@@ -26,6 +26,8 @@ finnos-setup/plan.conf
 ```
 
 In the FinnOS 0.0.3 image the first file is named `EFI/BOOT/BOOTx64.EFI`. That matters on systems where file names are case-sensitive.
+
+The firmware entry can name another place for the first file. The Linux app uses `EFI/finnos-setup/BOOTX64.EFI`. Some systems have no firmware entry of their own, so the firmware starts the first `EFI/BOOT/BOOTX64.EFI` it finds on the drive. That can be the one on the setup partition, and then a setup that fails starts again each time instead of the system the user had.
 
 The image is the pinned FinnOS release. Check its SHA-256 before the disk changes, and check each copied file against its source.
 
@@ -67,8 +69,6 @@ partition=...
 - `partition` lists every partition on the disk, read back after the app's last change. Setup stops if one was added, removed, moved or resized since.
 - The list includes `esp`, `root` and `setup`, which are three different partitions.
 - Raise `version` when the meaning of a key changes. Each app ships its own copy of the script, so the two always match.
-
-The firmware entry can name another place for the first file. The Linux app uses `EFI/finnos-setup/BOOTX64.EFI`. Some systems have no firmware entry of their own, so the firmware starts the first `EFI/BOOT/BOOTX64.EFI` it finds on the drive. That can be the one on the setup partition, and then a setup that fails starts again each time instead of the system the user had.
 
 ### Partition numbers
 
@@ -117,6 +117,17 @@ Not in the menu:
 - macOS. GRUB cannot start it from APFS. Setup reports this as a warning, and the user holds Option at startup instead.
 - Firmware entries for network startup, removable devices and MBR disks. They stay in the firmware's own menu.
 - Linux systems without a boot loader on an EFI system partition that `os-prober` cannot read, such as encrypted ones.
+
+## Intel Macs
+
+- The app adds no firmware entry and does not set `BootNext`. System Integrity Protection stops other apps from choosing what starts. The user holds Option and chooses **EFI Boot**, which is `EFI/BOOT/BOOTX64.EFI` on the setup partition. That choice counts for one startup.
+- Because the user starts setup by hand, it can be started twice. Setup keeps a `result.txt` that already has a valid `status`, changes nothing and restarts.
+- The EFI system partition may hold no startup files, because the Mac starts macOS from its APFS container. Setup accepts that only if the disk has an APFS partition.
+- `diskutil` numbers partitions by position and adds a 128 MiB `Apple_Boot` partition after the FinnOS partition. The app refuses a disk where a Linux partition would get a new number, and Undo removes the extra partition too.
+- Finish copies `EFI/FinnOS/grubx64.efi` to `EFI/BOOT/BOOTX64.EFI` if that name is free, so the Option screen lists FinnOS. Undo removes the copy if it is unchanged.
+- The `FinnOS` firmware entry can stay after Undo, because System Integrity Protection stops the app from removing it. Undo reports this with `entry_left`, and the app tells the user.
+- The privileged tool detects the T2 chip itself right before the first disk change. A T2 image is one whose `loader/entries` have the options below. Setup stops if the image does not fit the Mac or the Mac gives no clear answer.
+- A disk with a T2 image needs `intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000` in `options`.
 
 ## Result
 

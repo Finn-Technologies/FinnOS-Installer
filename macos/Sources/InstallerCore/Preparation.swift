@@ -79,6 +79,60 @@ public struct Preparation: Sendable {
                      stub: URL(fileURLWithPath: stub.stubDir), firmware: firmware)
     }
 
+    /// Downloads and verifies the image an Intel Mac starts once. Returns it with its checksum.
+    public func run(_ image: IntelImage, progress: @escaping @Sendable (Progress) -> Void) async throws -> IntelFiles {
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            var expected = image.sha256
+            if expected == nil {
+                let list = folder.appending(path: "sha256")
+                try await Self.download(image.url.appendingPathExtension("sha256"), to: list)
+                expected = try String(contentsOf: list, encoding: .utf8).firstMatch(of: #/^[0-9A-Fa-f]{64}\b/#).map { String($0.0) }
+            }
+            guard let expected = expected?.lowercased() else { throw InstallerError("The download could not be verified.") }
+            let file = folder.appending(path: "finnos.iso")
+            let meter = Task {
+                while !Task.isCancelled {
+                    progress(.downloading(received: Self.received(file), total: image.size))
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { meter.cancel() }
+            try await Self.download(image.url, to: file)
+            meter.cancel()
+            progress(.checking)
+            guard try await Self.digest(file) == expected else { throw InstallerError("The download could not be verified.") }
+            return IntelFiles(image: file, digest: expected)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    public struct IntelFiles: Sendable {
+        public let image: URL
+        public let digest: String
+    }
+
+    static func download(_ url: URL, to file: URL) async throws {
+        let result = try await Command.run("/usr/bin/curl", ["-fsSL", "--retry", "3", "-o", file.path, url.absoluteString])
+        guard result.status == 0 else {
+            throw InstallerError("FinnOS could not be downloaded. \(result.errorText.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+    }
+
+    static func digest(_ file: URL) async throws -> String {
+        try await Task.detached {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            var hash = SHA256()
+            while let block = try handle.read(upToCount: 4 << 20), !block.isEmpty { hash.update(data: block) }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        }.value
+    }
+
     private func convertFirmware(bundle: String, into destination: URL) async throws {
         // The converter names the exact Aurora sources it accepts and checks their digest.
         let script = try String(contentsOfFile: tools.paths.firmware, encoding: .utf8)

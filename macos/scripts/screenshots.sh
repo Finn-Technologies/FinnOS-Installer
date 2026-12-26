@@ -10,9 +10,9 @@ mkdir -p "$out"
 fixtures=$(mktemp -d)
 swiftc -O scripts/window-id.swift -o "$fixtures/window-id"
 
-shoot() { # name, page, phase
+shoot() { # name, page, phase, mac
     local name=$1 page=$2 phase=${3:-} pid window
-    python3 -B Tests/fixtures/make.py "$fixtures/mac" ${phase:+"$phase"}
+    python3 -B Tests/fixtures/make.py "$fixtures/mac" "$phase" "${4:-arm}"
     if [ "$page" = real ]; then
         FINNOS_APPEARANCE=$style "$app" & pid=$!
     else
@@ -39,5 +39,17 @@ for style in light dark; do
     shoot 9-installed status installed
     shoot 10-failed status failed
     shoot 11-interrupted status installing
+    shoot intel-1-check check "" intel
+    shoot intel-2-check-t2-not-published missing "" t2
+    shoot intel-3-check-t2-recovery check "" t2-image
+    shoot intel-4-space space "" intel
+    shoot intel-5-review review "" intel
+    shoot intel-6-progress copy "" intel
+    shoot intel-7-restart status staged intel
+    shoot intel-8-ready-to-finish status success intel
+    shoot intel-9-failed status failed intel
+    shoot intel-10-installed status installed intel
+    shoot intel-11-check-chip-unknown check "" chip-unknown
+    shoot intel-12-removed removed "" intel
 done
 rm -rf "$fixtures"

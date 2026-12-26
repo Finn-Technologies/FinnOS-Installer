@@ -1,6 +1,6 @@
 # Design
 
-The three apps are one product. They share the pages, order, wording and layout below, taken from the Windows app. [Differences on macOS](#differences-on-macos) lists where Apple silicon needs something else. Each is built from its own system's controls, icons, fonts, spacing and light and dark styles, so it feels like it came with the system.
+The three apps are one product. They share the pages, order, wording and layout below, taken from the Windows app. [Differences on macOS](#differences-on-macos) lists where a Mac needs something else. Each is built from its own system's controls, icons, fonts, spacing and light and dark styles, so it feels like it came with the system.
 
 | Part | Windows | macOS | Linux |
 | :--- | :--- | :--- | :--- |
@@ -141,16 +141,28 @@ A large icon, a title, a line of text, and the buttons.
 
 ## Differences on macOS
 
-These follow from Apple silicon or from macOS conventions. Do not copy them to the other apps.
+These follow from Apple hardware or from macOS conventions. Do not copy them to the other apps.
 
 - **PC** becomes **Mac**. Buttons use title case, such as Check Again, and an ellipsis if a question follows.
-- Check has its own rows: Processor, FinnOS release, Mac model, Memory, macOS version, Command Line Tools, FileVault, Power, macOS drive and Disk layout. If no release has files for Apple silicon, the summary is **FinnOS cannot be installed on a Mac yet** and Next stays off.
-- Choose space lists the other systems on the drive below Size. FinnOS gets at least 30 GB. No space is borrowed, because there is no setup partition.
-- Review explains startup with the power button, startup security and the other systems, and warns that **FinnOS on a Mac is new**.
-- Progress asks for an administrator password before the disk changes, and copies FinnOS itself instead of setup files. A failure offers **Try Again** and **Back to Start**.
+- Check has its own rows: Processor, FinnOS release, Mac model, Memory, macOS version, Command Line Tools, FileVault, Power, macOS drive and Disk layout. Intel Macs with a T2 chip add Startup security. If no release has files for this Mac, the summary is **FinnOS cannot be installed on this Mac yet** and Next stays off.
+- Choose space lists the other systems on the drive below Size.
+- Review explains startup and the other systems, and warns that **FinnOS on a Mac is new**.
+- Progress asks for an administrator password before the disk changes. A failure offers **Try Again** and **Back to Start**.
+- An installed FinnOS can still be removed.
+
+On an Intel Mac:
+
+- Restart to install FinnOS shows how to choose setup with the Option key, because macOS does not let apps choose it. The main button is **Restart…**.
+- Safety rule 9 works without `BootNext`: the app changes no startup setting, and a choice made with Option counts for one startup.
+- On a T2 Mac that has an image but not No Security, Check shows the steps for macOS Recovery above the requirements. The app never changes that setting.
+
+On Apple silicon:
+
+- FinnOS gets at least 30 GB. No space is borrowed, because there is no setup partition.
+- Review also explains startup security. Progress copies FinnOS itself instead of setup files.
 - Restart to install FinnOS shows the steps for macOS Recovery, which only the owner can do. The main button is **Shut Down…**.
-- macOS cannot see how Recovery ended, so the app asks the user to keep or remove FinnOS. An installed FinnOS can still be removed.
-- Safety rules 9 and 10 below are for PCs. On a Mac, macOS stays the startup disk until the owner finishes the steps in Recovery.
+- macOS cannot see how Recovery ended, so the app asks the user to keep or remove FinnOS.
+- Safety rules 9 and 10 below are for PCs and Intel Macs. On Apple silicon, macOS stays the startup disk until the owner finishes the steps in Recovery.
 
 ## Safety rules
 

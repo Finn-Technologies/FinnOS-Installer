@@ -2,16 +2,20 @@
 
 import copy
 import json
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
+import zlib
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "Engine"), str(ROOT / "Tests/fixtures")]
 sys.dont_write_bytecode = True
+import finn_intel_setup as intel  # noqa: E402
 import finn_mac_setup as tool  # noqa: E402
 import make  # noqa: E402
 import run_engine  # noqa: E402
@@ -180,6 +184,109 @@ class Records(unittest.TestCase):
                 second.open()
             first.lock.close()
             second.lock.close()
+
+
+class IntelRules(unittest.TestCase):
+    DISK = uuid.UUID(int=99)
+
+    def table(self, block=512, kinds=(0xEE,), damage=False):
+        entry = (uuid.UUID(intel.LINUX_GUID).bytes_le + uuid.UUID(int=7).bytes_le + struct.pack("<QQQ", 2048, 4095, 0)).ljust(128, b"\0")
+        entries = entry + bytes(128 * 127)
+        header = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, 1, 9999, 34, 9000, self.DISK.bytes_le,
+                                       2, 128, 128, zlib.crc32(entries)))
+        header[16:20] = struct.pack("<I", zlib.crc32(header))
+        if damage:
+            entries = b"x" + entries[1:]
+        mbr = bytearray(block)
+        for index, kind in enumerate(kinds):
+            mbr[446 + 16 * index + 4] = kind
+        mbr[510:512] = b"\x55\xaa"
+        return intel.parse_table(bytes(mbr), bytes(header).ljust(block, b"\0"), block, lambda lba, size: entries[:size])
+
+    def test_partition_table(self):
+        for block in (512, 4096):
+            table = self.table(block)
+            self.assertEqual(table["disk"], str(self.DISK))
+            self.assertEqual(table["partitions"][str(uuid.UUID(int=7)).upper()],
+                             {"type": intel.LINUX_GUID.lower(), "number": 1, "offset": 2048 * block, "size": 2048 * block})
+        for kinds in ((0xEE, 0x07), (0x07,), ()):
+            with self.assertRaisesRegex(tool.SetupError, "hybrid"):
+                self.table(kinds=kinds)
+        with self.assertRaisesRegex(tool.SetupError, "damaged"):
+            self.table(damage=True)
+
+    def test_layouts(self):
+        def problems(change=lambda layout: None):
+            layout = make.layout(intel=True)
+            change(layout)
+            return " ".join(intel.layout_problems(layout))
+
+        def linux_last(layout):
+            layout["partitions"][2]["kind"] = "linux"
+
+        def linux_first(layout):
+            layout["partitions"].insert(0, {**layout["partitions"][2], "kind": "linux", "offset": 0})
+        self.assertEqual(problems(), "")
+        self.assertEqual(problems(linux_first), "")
+        self.assertIn("new numbers", problems(linux_last))
+        self.assertIn("free space after macOS", problems(lambda layout: layout["partitions"].pop()))
+        self.assertIn("exactly one EFI", problems(lambda layout: layout["partitions"].pop(0)))
+        self.assertIn("FileVault", problems(lambda layout: layout.update(converting=True)))
+
+    def test_handoff_matches_the_windows_app(self):
+        source = (ROOT.parent / "windows/src/FinnOS.Installer.Core/HandoffFiles.cs").read_text(encoding="utf-8")
+        entry = intel.loader_entry("SETUP")
+        for word in entry.split("options ")[1].split(" \"systemd.run=")[0].split():
+            self.assertIn(word.split("=/dev")[0], source)
+        self.assertNotIn(intel.T2_OPTIONS, entry)
+        self.assertIn(intel.T2_OPTIONS, intel.loader_entry("SETUP", t2=True))
+
+    def test_security_chip(self):
+        def chip(output, code=0, model="MacBookPro14,1", model_code=0):
+            def run(command, **_):
+                if command[0].endswith("sysctl"):
+                    return subprocess.CompletedProcess(command, model_code, model + "\n", "")
+                if output is None:
+                    raise FileNotFoundError(command[0])
+                return subprocess.CompletedProcess(command, code, output, "")
+            return intel.security_chip(run)
+
+        def report(name):
+            return json.dumps({"SPiBridgeDataType": [{"ibridge_model_name": name}]})
+        none = '{"SPiBridgeDataType": []}'
+        self.assertEqual(chip(none), "none")
+        self.assertEqual(chip(report("Apple T1 Security Chip")), "none")
+        self.assertEqual(chip(report("Apple T2 Security Chip")), "t2")
+        self.assertEqual(chip(None), "unknown")
+        self.assertEqual(chip(none, code=1), "unknown")
+        for output in ("", "{}", "[]", "Controller:", '{"SPiBridgeDataType": null}', report("Apple T3")):
+            self.assertEqual(chip(output), "unknown", output)
+        self.assertEqual(chip(none, model_code=1), "unknown")
+        self.assertEqual(chip(None, model="MacBookAir9,1"), "t2")
+        self.assertEqual(chip(none, model="MacBookAir9,1"), "t2")
+
+    def test_image_has_to_fit_the_chip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entries = Path(folder) / "loader/entries"
+            entries.mkdir(parents=True)
+            for t2 in (False, True):
+                (entries / "01-finnos.conf").write_text(f"options {intel.T2_OPTIONS if t2 else ''}quiet\n")
+                image = Path(folder) / "image.tar"
+                subprocess.run(["/usr/bin/tar", "-cf", str(image), "-C", folder, "loader"], check=True)
+                for chip in ("t2", "none", "unknown"):
+                    setup = intel.IntelSetup(tool.Store(Path(folder) / "state"))
+                    setup.chip = lambda: chip
+                    if chip == ("t2" if t2 else "none"):
+                        self.assertIs(setup._check_chip(image), t2)
+                    else:
+                        with self.assertRaisesRegex(tool.SetupError, "T2 chip.*Nothing was changed"):
+                            setup._check_chip(image)
+
+    def test_result(self):
+        self.assertEqual(intel.parse_result("status=success\r\nmessage=a=b\r\nnew=1\n"),
+                         {"status": "success", "message": "a=b", "warning": ""})
+        self.assertIsNone(intel.parse_result("status=maybe\n"))
+        self.assertIsNone(intel.parse_result(""))
 
 
 if __name__ == "__main__":

@@ -160,3 +160,23 @@ struct PasswordSheet: View {
         password = ""
     }
 }
+
+/// One numbered instruction for something the app cannot do itself.
+struct Step: View {
+    let number: Int
+    let text: String
+    var command: String?
+
+    init(_ number: Int, _ text: String, command: String? = nil) { (self.number, self.text, self.command) = (number, text, command) }
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text)
+                if let command { Text(command).font(.body.monospaced()).textSelection(.enabled) }
+            }
+        } icon: {
+            Image(systemName: "\(number).circle").imageScale(.large)
+        }
+    }
+}

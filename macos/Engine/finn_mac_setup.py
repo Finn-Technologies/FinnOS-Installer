@@ -6,11 +6,14 @@ This file reads the disk layout, records it before the engine starts, answers th
 engine's prompts, compares the disk afterwards, and carries out the engine's
 uninstall steps on the partitions that setup created.
 
+Intel Macs do not use that engine. finn_intel_setup.py prepares them instead.
+
   layout            print the disk layout (read-only)
   status            print the recorded setup and the disk layout (read-only)
   install REQUEST   run the engine (root)
   undo REQUEST      remove the created partitions and return the space (root)
   keep REQUEST      record that FinnOS works (root)
+  finish REQUEST    remove the temporary setup partition of an Intel Mac (root)
   unpack TAR DIR    extract the boot bundle
 
 REQUEST is base64-encoded JSON.
@@ -123,7 +126,8 @@ def read_layout(container=None, internal=True):
                   if d.get("DeviceIdentifier") == disk), {})
     layout.update(
         disk=disk, name=whole.get("MediaName") or "Internal drive", size=whole.get("TotalSize") or 0,
-        container=active, store=stores[0], free=int(item.get("CapacityFree", 0)))
+        container=active, store=stores[0], free=int(item.get("CapacityFree", 0)),
+        converting=any(v.get("CryptoMigrationOn") for v in item.get("Volumes", [])))
     if entry.get("Content") != "GUID_partition_scheme":
         problems.append("The drive does not use a GUID partition map.")
         return layout
@@ -609,10 +613,22 @@ def unpack_bundle(archive, destination):
     return folders[0]
 
 
+def for_this_mac():
+    # The machine name says x86_64 on Apple silicon too when the app runs under Rosetta.
+    silicon = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
+    if silicon.stdout.strip() == "1":
+        return Setup()
+    # Isolated mode leaves this folder out of the search path.
+    sys.modules.setdefault("finn_mac_setup", sys.modules[__name__])
+    sys.path.insert(0, str(HERE))
+    from finn_intel_setup import IntelSetup
+    return IntelSetup()
+
+
 def main(arguments):
     if len(arguments) == 1 and arguments[0] in ("layout", "status"):
         try:
-            print(json.dumps(read_layout() if arguments[0] == "layout" else Setup().status()))
+            print(json.dumps(read_layout() if arguments[0] == "layout" else for_this_mac().status()))
         except (SetupError, OSError, plistlib.InvalidFileException) as error:
             print(json.dumps({"error": str(error)}))
             return 1
@@ -624,13 +640,13 @@ def main(arguments):
             print(json.dumps({"error": str(error)}))
             return 1
         return 0
-    if len(arguments) != 2 or arguments[0] not in ("install", "undo", "keep"):
+    if len(arguments) != 2 or arguments[0] not in ("install", "undo", "keep", "finish"):
         print(__doc__, file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("This command needs an administrator.", file=sys.stderr)
         return 1
-    setup = Setup()
+    setup = for_this_mac()
     try:
         result = getattr(setup, arguments[0])(json.loads(base64.b64decode(arguments[1])))
     except Exception as error:  # The app has to learn about every failure.
