@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -IB
+import sys
+
+sys.path.insert(0, "/usr/lib/finnos-installer")
+
+from finnos_installer.engine.helper import main
+
+sys.exit(main())

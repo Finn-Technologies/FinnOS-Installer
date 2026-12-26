@@ -1,0 +1,45 @@
+Source: finnos-installer
+Section: admin
+Priority: optional
+Maintainer: Finn Technologies <noreply@github.com>
+Build-Depends: debhelper-compat (= 13), python3 (>= 3.12)
+Standards-Version: 4.7.2
+Homepage: https://github.com/Finn-Technologies/FinnOS-Installer
+Rules-Requires-Root: no
+
+Package: finnos-installer
+Architecture: amd64
+Depends: ${misc:Depends},
+ btrfs-progs,
+ dosfstools,
+ e2fsprogs,
+ efibootmgr,
+ fdisk,
+ gir1.2-adw-1 (>= 1.6),
+ pkexec,
+ polkitd,
+ python3 (>= 3.12),
+ python3-gi,
+ systemd,
+ udev,
+ util-linux
+Suggests: finnos-installer-qt
+Description: Install FinnOS next to this system
+ Installs FinnOS next to the running system without a USB stick. The system,
+ its apps and its files stay where they are.
+
+Package: finnos-installer-qt
+Architecture: amd64
+Depends: ${misc:Depends},
+ finnos-installer (= ${binary:Version}),
+ python3-pyside6.qtcore,
+ python3-pyside6.qtgui,
+ python3-pyside6.qtqml,
+ python3-pyside6.qtquickcontrols2,
+ python3-pyside6.qtwidgets,
+ qml6-module-org-kde-desktop,
+ qml6-module-org-kde-kirigami,
+ qml6-module-org-kde-kirigamiaddons-formcard
+Description: Install FinnOS next to this system, for KDE Plasma and LXQt
+ Adds what FinnOS Installer needs to look like the other apps on desktops that
+ are built with Qt. The app picks this look on them by itself.

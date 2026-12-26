@@ -27,6 +27,8 @@ finnos-setup/plan.conf
 
 In the FinnOS 0.0.3 image the first file is named `EFI/BOOT/BOOTx64.EFI`. That matters on systems where file names are case-sensitive.
 
+The firmware entry can name another place for the first file. The Linux app uses `EFI/finnos-setup/BOOTX64.EFI`. Some systems have no firmware entry of their own, so the firmware starts the first `EFI/BOOT/BOOTX64.EFI` it finds on the drive. That can be the one on the setup partition, and then a setup that fails starts again each time instead of the system the user had.
+
 The image is the pinned FinnOS release. Check its SHA-256 before the disk changes, and check each copied file against its source.
 
 `loader.conf`:
@@ -76,7 +78,7 @@ An app on another system must keep the number of every existing partition. Give 
 
 ## Starting setup
 
-1. Add a firmware entry named exactly `FinnOS Setup` for `\EFI\BOOT\BOOTX64.EFI` on the setup partition. Do not add it to `BootOrder`.
+1. Add a firmware entry named exactly `FinnOS Setup` for the loader on the setup partition, `\EFI\BOOT\BOOTX64.EFI` or the place chosen above. Do not add it to `BootOrder`.
 2. Save the entry number, so the app can find it again.
 3. Set `BootNext` to it.
 4. Restart when the user says so.

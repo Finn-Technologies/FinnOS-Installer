@@ -1,0 +1,77 @@
+name: Linux
+
+on:
+  push:
+    branches: [main]
+    paths: [linux/**, shared/finnos-setup.sh, docs/handoff.md, .github/workflows/linux.yml]
+  pull_request:
+    paths: [linux/**, shared/finnos-setup.sh, docs/handoff.md, .github/workflows/linux.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install ruff==0.14.10
+      - run: ruff check linux && ruff format --check linux
+      - run: shellcheck linux/packaging/build.sh
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fedora
+            image: fedora:latest
+            format: rpm
+          - name: Arch
+            image: archlinux:latest
+            format: arch
+          - name: Debian
+            image: debian:13
+            format: deb
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ${{ matrix.image }}
+      # The disk test needs loop devices. It only changes its own image.
+      options: --privileged -v /dev:/dev
+    steps:
+      - name: Install the build tools
+        run: |
+          case ${{ matrix.format }} in
+            rpm) dnf -y install rpm-build make python3 desktop-file-utils libappstream-glib findutils tar xorriso ntfsprogs xorg-x11-server-Xvfb dbus-daemon \
+                   python3-pyside6 kf6-kirigami kf6-kirigami-addons kf6-qqc2-desktop-style ;;
+            arch) pacman -Syu --noconfirm --needed base-devel libisoburn ntfs-3g xorg-server-xvfb \
+                    pyside6 kirigami kirigami-addons qqc2-desktop-style ;;
+            deb) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential debhelper python3 xorriso ntfs-3g xvfb xauth dbus ;;
+          esac
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: |
+          if [ ${{ matrix.format }} = arch ]; then
+            useradd -m builder && chown -R builder . && runuser -u builder -- linux/packaging/build.sh arch
+          else
+            linux/packaging/build.sh ${{ matrix.format }}
+          fi
+      - name: Install the package
+        run: |
+          case ${{ matrix.format }} in
+            rpm) dnf -y install ./linux/artifacts/*.rpm ;;
+            arch) pacman -U --noconfirm linux/artifacts/*.pkg.tar.zst ;;
+            deb) DEBIAN_FRONTEND=noninteractive apt-get -y install ./linux/artifacts/*.deb ;;
+          esac
+      - name: Open every page with both toolkits
+        run: |
+          useradd -m tester || true
+          runuser -u tester -- linux/tests/open-pages.sh
+      - name: Install and undo on a disk image
+        run: make -C linux disk-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinnOS-Installer-${{ matrix.name }}
+          path: linux/artifacts/*
