@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 MIB = 1 << 20
 GIB = 1 << 30
@@ -38,6 +38,7 @@ class Check:
 class PartKind(str, Enum):
     SYSTEM = "system"
     OTHER_SYSTEM = "other"
+    DATA = "data"
     SMALL = "small"
     FREE = "free"
     FINNOS = "finnos"
@@ -74,7 +75,11 @@ def limits_for(available: int) -> Limits:
 
 @dataclass(frozen=True)
 class Source:
-    """Where the space can come from. `part` is the key of the partition or free area."""
+    """Where the space can come from. `part` is the key of the partition or free area.
+
+    `extra` is unallocated space at the end of the disk, right after a partition that can shrink. FinnOS would
+    grow into it on its first start, so it is used first.
+    """
 
     part: str
     shrinks: bool
@@ -82,6 +87,7 @@ class Source:
     free: int = 0
     filesystem: str = ""
     problem: str = ""
+    extra: int = 0
 
     @property
     def usable(self) -> bool:
@@ -110,6 +116,17 @@ class Report:
     def can_install(self) -> bool:
         return self.ready and bool(self.usable_sources)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Report:
+        return cls(
+            **{
+                **data,
+                "checks": [Check(**check) for check in data["checks"]],
+                "parts": [Part(**{**part, "kind": PartKind(part["kind"])}) for part in data["parts"]],
+                "sources": [Source(**{**source, "limits": Limits(**source["limits"])}) for source in data["sources"]],
+            }
+        )
+
     @property
     def system_part(self) -> Part:
         return next(part for part in self.parts if part.kind is PartKind.SYSTEM)
@@ -124,6 +141,10 @@ class Choice:
     source: Source
     size: int
 
+    @property
+    def shrinks_by(self) -> int:
+        return max(0, self.size - self.source.extra) if self.source.shrinks else 0
+
 
 class State(str, Enum):
     NOT_STARTED = "not-started"
@@ -136,10 +157,18 @@ class State(str, Enum):
 
 @dataclass(frozen=True)
 class Situation:
+    """`shrunk` says if the space came from the system. `selected` says if setup is chosen for the next startup."""
+
     state: State
     system: str
     message: str = ""
     log: str = ""
+    shrunk: bool = True
+    selected: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Situation:
+        return cls(**{**data, "state": State(data["state"])})
 
 
 class Step(IntEnum):

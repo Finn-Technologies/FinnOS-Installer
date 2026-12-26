@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from . import release
 from .model import GIB, MIB, SETUP_SIZE, Choice, Part, PartKind, Report, Situation, Source, State, Step
-
-RELEASE_VERSION = "0.0.3"
-RELEASE_SIZE = 2_121_531_392
 
 
 def size(value: int) -> str:
@@ -129,6 +127,8 @@ def _source_row(report: Report, source: Source, selected: bool) -> SourceRow:
     if source.shrinks:
         part = report.system_part
         detail = source.problem or f"{size(source.free)} free. Its {source.filesystem} file system can shrink while {report.system} runs."
+        if source.extra and not source.problem:
+            detail += f" The {size(source.extra)} of unallocated space after it is used first."
         return SourceRow(f"Shrink {report.system}", detail, part.icon, source.usable, selected)
     area = next(part for part in report.parts if part.key == source.part)
     detail = source.problem or "No partition has to shrink."
@@ -169,40 +169,39 @@ def space_view(report: Report, chosen: Source | None) -> SpaceView:
 
 
 def space_use(report: Report, choice: Choice | None) -> SpaceUse:
+    """FinnOS always goes to the end of the space it comes from."""
+    left = {part.key: part.size for part in report.parts}
+    after = ""
+    if choice:
+        after = choice.source.part
+        left[after] -= choice.shrinks_by if choice.source.shrinks else choice.size
+        if choice.source.shrinks and choice.source.extra:
+            after = report.parts[-1].key
+            left[after] -= min(choice.size, choice.source.extra)
+
     parts: list[Part] = []
     small = 0
     for part in report.parts:
-        if part.kind is PartKind.SMALL:
-            small += part.size
-            continue
-        if choice is None or part.key != choice.source.part:
-            parts.append(part)
-            continue
-        finnos = Part("finnos", "FinnOS", choice.size, PartKind.FINNOS, "disk")
-        rest = replace(part, size=part.size - choice.size)
-        if choice.source.shrinks:
-            parts += [rest, finnos]
+        rest = left[part.key]
+        if part.kind is PartKind.SMALL or (part.kind is PartKind.FREE and rest < GIB):
+            small += rest
         else:
-            parts.append(finnos)
-            if rest.size >= GIB:
-                parts.append(rest)
-            else:
-                small += rest.size
+            parts.append(replace(part, size=rest))
+        if part.key == after:
+            parts.append(Part("finnos", "FinnOS", choice.size, PartKind.FINNOS, "disk"))
     if small:
         parts.append(Part("small", "System partitions", small, PartKind.SMALL))
     summary = ", ".join(f"{part.name} {size(part.size)}" for part in parts)
     if choice is None:
         return SpaceUse(parts, summary)
 
-    system = report.system_part
+    keeps = left[report.system_part.key]
     if choice.source.shrinks:
-        keeps = system.size - choice.size
         detail = (
-            f"{size(choice.source.free - choice.size)} of it stays free. "
+            f"{size(choice.source.free - choice.shrinks_by)} of it stays free. "
             f"Setup also borrows {size(SETUP_SIZE)} until FinnOS is installed."
         )
     else:
-        keeps = system.size
         detail = f"It is not changed. Setup also uses {size(SETUP_SIZE)} of the unallocated space until FinnOS is installed."
     return SpaceUse(parts, summary, choice.size // GIB, f"{report.system} keeps", detail, size(keeps))
 
@@ -218,9 +217,9 @@ class ReviewView:
 def review_view(report: Report, choice: Choice) -> ReviewView:
     system = report.system
     before = report.system_part.size
-    if choice.source.shrinks:
+    if choice.shrinks_by:
         change = (
-            f"Shrinks from {size(before)} to {size(before - choice.size)}. "
+            f"Shrinks from {size(before)} to {size(before - choice.shrinks_by)}. "
             f"Setup also borrows {size(SETUP_SIZE)} until FinnOS is installed."
         )
     else:
@@ -233,7 +232,7 @@ def review_view(report: Report, choice: Choice) -> ReviewView:
         Row(
             "download",
             "FinnOS",
-            f"Version {RELEASE_VERSION} is downloaded ({size(RELEASE_SIZE)}) and installed in its own {size(choice.size)} partition.",
+            f"Version {release.VERSION} is downloaded ({size(release.SIZE)}) and installed in its own {size(choice.size)} partition.",
         ),
         Row(
             "startup",
@@ -304,6 +303,8 @@ class StatusView:
 
 def status_view(situation: Situation, problem: str = "") -> StatusView:
     system = situation.system
+    undo_gives = f"gives the space back to {system}" if situation.shrunk else "leaves the space unallocated again"
+    finish_gives = f"gives {size(SETUP_SIZE)} back to {system}" if situation.shrunk else "frees the space they used"
     match situation.state:
         case State.RESTART:
             view = StatusView(
@@ -319,7 +320,7 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
                 "success",
                 "FinnOS is installed",
                 f"Choose FinnOS or {system} each time the PC starts. Finish removes the temporary setup files "
-                f"and gives {size(SETUP_SIZE)} back to {system}.",
+                f"and {finish_gives}.",
                 "Finish",
             )
             if situation.message:
@@ -328,7 +329,7 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
             view = StatusView(
                 "error",
                 "FinnOS was not installed",
-                f"{system} is still in place. Undo removes the FinnOS partitions and gives the space back to {system}.",
+                f"{system} is still in place. Undo removes the FinnOS partitions and {undo_gives}.",
                 "Undo",
                 notice=Notice("error", "Setup stopped", situation.message),
             )
@@ -337,8 +338,8 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
                 "warning",
                 "Check whether FinnOS works",
                 "Setup did not report how it ended. Restart and choose FinnOS in the boot menu. If it starts, come back "
-                "here and keep it. If it does not start, or there is no menu, remove it to give the space back to "
-                f"{system}.",
+                "here and keep it. If it does not start, or there is no menu, remove it to "
+                + (f"give the space back to {system}." if situation.shrunk else "free its space."),
                 "Keep FinnOS",
                 "Remove FinnOS",
             )
@@ -346,7 +347,7 @@ def status_view(situation: Situation, problem: str = "") -> StatusView:
             view = StatusView(
                 "warning",
                 "Setup was interrupted",
-                f"Undo removes what was prepared and gives the space back to {system}. Then you can start again.",
+                f"Undo removes what was prepared and {undo_gives}. Then you can start again.",
                 "Undo",
             )
     if problem:

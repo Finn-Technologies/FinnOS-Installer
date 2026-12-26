@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+import sys
+
+sys.path.insert(0, "/usr/lib/finnos-installer")
+sys.dont_write_bytecode = True
+
+from finnos_installer.__main__ import main
+
+sys.exit(main())

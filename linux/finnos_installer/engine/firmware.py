@@ -1,0 +1,105 @@
+"""Startup entries of the firmware. Only entries that setup made are ever changed."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..model import SetupError
+from .tools import run
+
+EFIVARS = Path("/sys/firmware/efi/efivars")
+GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+SETUP_NAME = "FinnOS Setup"
+LOADER = r"\EFI\BOOT\BOOTX64.EFI"
+
+
+@dataclass(frozen=True)
+class Entry:
+    number: str
+    name: str
+    path: str
+
+    @property
+    def partition(self) -> str:
+        match = re.search(r"HD\(\d+,GPT,([0-9a-fA-F-]{36}),", self.path)
+        return match.group(1).lower() if match else ""
+
+
+@dataclass(frozen=True)
+class Startup:
+    entries: tuple[Entry, ...]
+    order: str
+    current: str
+    next: str
+
+    def setup_entries(self, partition: str) -> list[Entry]:
+        return [entry for entry in self.entries if entry.name == SETUP_NAME and entry.partition == partition]
+
+
+def is_uefi() -> bool:
+    return EFIVARS.is_dir()
+
+
+def is_secure_boot_on() -> bool:
+    try:
+        return (EFIVARS / f"SecureBoot-{GLOBAL}").read_bytes()[4:5] == b"\x01"
+    except FileNotFoundError:
+        return False
+
+
+def parse(text: str) -> Startup:
+    entries = tuple(
+        Entry(number.upper(), name, path)
+        for number, name, path in re.findall(r"^Boot([0-9A-Fa-f]{4})[* ] ?([^\t\n]*)(?:\t(.*))?$", text, re.MULTILINE)
+    )
+
+    def value(name: str) -> str:
+        match = re.search(rf"^{name}: (.*)$", text, re.MULTILINE)
+        return match.group(1).strip() if match else ""
+
+    return Startup(entries, value("BootOrder"), value("BootCurrent"), value("BootNext"))
+
+
+def read() -> Startup:
+    return parse(run("efibootmgr", "-v"))
+
+
+def is_setup_selected(partition: str) -> bool:
+    startup = read()
+    return startup.next.upper() in {entry.number for entry in startup.setup_entries(partition)}
+
+
+def select_setup(disk: str, number: int, partition: str) -> None:
+    """Starts setup once. The usual order stays, so the same system starts again if setup does not run."""
+    before = read()
+    if not before.setup_entries(partition):
+        run("efibootmgr", "--create-only", "--disk", disk, "--part", str(number), "--label", SETUP_NAME, "--loader", LOADER)
+    entries = read().setup_entries(partition)
+    if len(entries) != 1:
+        raise SetupError("The firmware of this PC did not save the startup entry.")
+    run("efibootmgr", "--bootnext", entries[0].number)
+    after = read()
+    if after.order != before.order or after.next.upper() != entries[0].number:
+        raise SetupError("The firmware of this PC did not accept the one-time startup.")
+
+
+def _remove(entry: Entry, startup: Startup) -> None:
+    if startup.next.upper() == entry.number:
+        run("efibootmgr", "--delete-bootnext")
+    run("efibootmgr", "--bootnum", entry.number, "--delete-bootnum")
+
+
+def remove_setup(partition: str) -> None:
+    startup = read()
+    for entry in startup.setup_entries(partition):
+        _remove(entry, startup)
+
+
+def remove_finnos(esp: str) -> None:
+    """The entry FinnOS made for itself. Its loader is on this boot partition, in the folder that Undo deletes."""
+    startup = read()
+    for entry in startup.entries:
+        if entry.partition == esp and "\\efi\\finnos\\" in entry.path.lower():
+            _remove(entry, startup)

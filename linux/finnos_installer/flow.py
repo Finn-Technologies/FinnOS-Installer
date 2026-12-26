@@ -77,7 +77,8 @@ class Flow:
         usable = report.usable_sources
         same = next((source for source in usable if self.source and source.part == self.source.part), None)
         kept = same is not None
-        self.source = same or max(usable, key=lambda source: source.limits.maximum, default=None)
+        # Unallocated space first, because no partition has to change for it.
+        self.source = same or max(usable, key=lambda source: (not source.shrinks, source.limits.maximum), default=None)
         if self.source:
             limits = self.source.limits
             wanted = self.gigabytes if kept else limits.suggested // GIB

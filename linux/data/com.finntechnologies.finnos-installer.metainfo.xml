@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.finntechnologies.finnos-installer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LICENSE</project_license>
+  <name>FinnOS Installer</name>
+  <summary>Install FinnOS next to this system</summary>
+  <description>
+    <p>Installs FinnOS next to the Linux system you use, without a USB stick. Your system, your apps and your files stay where they are.</p>
+  </description>
+  <launchable type="desktop-id">com.finntechnologies.finnos-installer.desktop</launchable>
+  <developer id="com.finntechnologies"><name>Finn Technologies</name></developer>
+  <url type="homepage">https://github.com/Finn-Technologies/FinnOS-Installer</url>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.1.0" date="2026-12-26"/></releases>
+</component>
