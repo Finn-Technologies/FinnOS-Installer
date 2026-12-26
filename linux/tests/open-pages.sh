@@ -14,7 +14,7 @@ for toolkit in gtk qt; do
         timeout 6 finnos-installer --toolkit "$toolkit" --preview "$page" >"$LOG" 2>&1
         code=$?
         # The app has to be open until the time is over.
-        if [ "$code" != 124 ] || grep -E 'Traceback|CRITICAL|\.(qml|py):[0-9]+.*(Error|Unable|undefined|is not)' "$LOG"; then
+        if [ "$code" != 124 ] || grep -E 'Traceback|CRITICAL|\.(qml|py):[0-9]+.*(Error|Unable|undefined|is not)|Non-existent|Binding loop|binding loop' "$LOG"; then
             echo "FAILED $toolkit $page ($code)"
             cat "$LOG"
             rc=1

@@ -557,6 +557,9 @@ class Window(Adw.ApplicationWindow):
     def show(self, page: str, view: Any, back: bool) -> None:
         if page == self.name:
             self.page.update(view)
+            # The button may only be ready now, after a check or an operation has ended.
+            if not self.get_focus() or not self.get_focus().is_sensitive():
+                self.page.focus()
             return
         old, self.page, self.name = self.page, PAGES[page](self.flow), page
         self.page.update(view)
