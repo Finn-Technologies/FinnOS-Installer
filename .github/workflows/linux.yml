@@ -44,11 +44,11 @@ jobs:
       - name: Install the build tools
         run: |
           case ${{ matrix.format }} in
-            rpm) dnf -y install rpm-build make python3 desktop-file-utils libappstream-glib findutils tar xorriso ntfsprogs xorg-x11-server-Xvfb dbus-daemon \
+            rpm) dnf -y install rpm-build make python3 desktop-file-utils libappstream-glib findutils tar kmod xorriso ntfsprogs xorg-x11-server-Xvfb dbus-daemon \
                    python3-pyside6 kf6-kirigami kf6-kirigami-addons kf6-qqc2-desktop-style ;;
-            arch) pacman -Syu --noconfirm --needed base-devel libisoburn ntfs-3g xorg-server-xvfb \
+            arch) pacman -Syu --noconfirm --needed base-devel kmod libisoburn ntfs-3g xorg-server-xvfb \
                     pyside6 kirigami kirigami-addons qqc2-desktop-style ;;
-            deb) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential debhelper python3 xorriso ntfs-3g xvfb xauth dbus ;;
+            deb) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential debhelper python3 kmod xorriso ntfs-3g xvfb xauth dbus ;;
           esac
       - uses: actions/checkout@v4
       - name: Build the package
