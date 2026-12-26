@@ -60,8 +60,10 @@ class Disk:
     def attach(self):
         attached = plistlib.loads(run("hdiutil", "attach", "-plist", "-nomount", "-imagekey",
                                       "diskimage-class=CRawDiskImage", str(self.image)).encode())
-        self.disk = min((e["dev-entry"] for e in attached["system-entities"]), key=len).removeprefix("/dev/")
-        # macOS lists the APFS volumes of an attached disk only after a moment.
+        # The list also has the disks macOS makes up for APFS containers.
+        self.disk = next(e["dev-entry"].removeprefix("/dev/") for e in attached["system-entities"]
+                         if e.get("content-hint") in (None, "", "GUID_partition_scheme"))
+        # macOS lists the APFS volumes only after a moment.
         for _ in range(30):
             if not self.record.exists() or any(v["Name"] == "Main" for c in self.containers() for v in c["Volumes"]):
                 break
