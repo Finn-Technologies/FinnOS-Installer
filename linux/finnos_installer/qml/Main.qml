@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls as QQC2
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
@@ -15,6 +16,11 @@ Kirigami.AbstractApplicationWindow {
     minimumWidth: 560
     minimumHeight: 480
     visible: true
+
+    function pressFocused() {
+        const button = activeFocusItem as T.AbstractButton
+        if (button && button.enabled && !button.checkable) button.click()
+    }
 
     function sheet(name) {
         return { check: checkPage, space: spacePage, review: reviewPage, progress: progressPage, status: statusPage }[name]
@@ -72,8 +78,22 @@ Kirigami.AbstractApplicationWindow {
         onActivated: installer.back()
     }
 
+    // Qt Quick buttons only react to Space.
+    Shortcut {
+        sequences: ["Return", "Enter"]
+        enabled: window.activeFocusItem instanceof T.AbstractButton
+        onActivated: window.pressFocused()
+    }
+
     Kirigami.PromptDialog {
         id: dialog
+
+        // An open dialog blocks the shortcuts of the window.
+        readonly property Shortcut pressShortcut: Shortcut {
+            sequences: ["Return", "Enter"]
+            enabled: dialog.visible
+            onActivated: window.pressFocused()
+        }
 
         property var question: ({ title: "", text: "", action: "", destructive: false })
 
