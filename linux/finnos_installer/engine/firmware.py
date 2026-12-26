@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..model import SetupError
+from .handoff import BOOT_FILE
 from .tools import run
 
 EFIVARS = Path("/sys/firmware/efi/efivars")
 GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 SETUP_NAME = "FinnOS Setup"
-LOADER = r"\EFI\BOOT\BOOTX64.EFI"
+LOADER = "\\" + BOOT_FILE.replace("/", "\\")
 
 
 @dataclass(frozen=True)

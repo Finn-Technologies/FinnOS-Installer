@@ -68,6 +68,8 @@ partition=...
 - The list includes `esp`, `root` and `setup`, which are three different partitions.
 - Raise `version` when the meaning of a key changes. Each app ships its own copy of the script, so the two always match.
 
+The firmware entry can name another place for the first file. The Linux app uses `EFI/finnos-setup/BOOTX64.EFI`. Some systems have no firmware entry of their own, so the firmware starts the first `EFI/BOOT/BOOTX64.EFI` it finds on the drive. That can be the one on the setup partition, and then a setup that fails starts again each time instead of the system the user had.
+
 ### Partition numbers
 
 Windows renumbers all partitions by position when one is added or removed. Many GRUB loaders, such as Debian's and Arch's, find their system by number and stop at a GRUB prompt after that. The Windows app refuses such a disk when the number would change. It can only read the EFI system partition, so it does not see a Linux system that names `/dev/sda5` in its own files.
@@ -76,7 +78,7 @@ An app on another system must keep the number of every existing partition. Give 
 
 ## Starting setup
 
-1. Add a firmware entry named exactly `FinnOS Setup` for `\EFI\BOOT\BOOTX64.EFI` on the setup partition. Do not add it to `BootOrder`.
+1. Add a firmware entry named exactly `FinnOS Setup` for the loader on the setup partition, `\EFI\BOOT\BOOTX64.EFI` or the place chosen above. Do not add it to `BootOrder`.
 2. Save the entry number, so the app can find it again.
 3. Set `BootNext` to it.
 4. Restart when the user says so.

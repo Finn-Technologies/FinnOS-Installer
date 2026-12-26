@@ -12,9 +12,13 @@ from .disk import Disk
 
 FOLDER = "finnos-setup"
 
-# As named in the image, and as the firmware looks for it.
+# Not EFI/BOOT/BOOTX64.EFI: firmware without a startup entry for the running system starts the first
+# file of that name on the drive. That has to stay the one of that system.
+BOOT_FILE = "EFI/finnos-setup/BOOTX64.EFI"
+
+# As named in the image, and as copied to the setup partition.
 IMAGE_FILES = {
-    "EFI/BOOT/BOOTx64.EFI": "EFI/BOOT/BOOTX64.EFI",
+    "EFI/BOOT/BOOTx64.EFI": BOOT_FILE,
     "finn/boot/x86_64/vmlinuz-linux": "finn/boot/x86_64/vmlinuz-linux",
     "finn/boot/x86_64/initramfs-linux.img": "finn/boot/x86_64/initramfs-linux.img",
     "finn/x86_64/airootfs.sfs": "finn/x86_64/airootfs.sfs",

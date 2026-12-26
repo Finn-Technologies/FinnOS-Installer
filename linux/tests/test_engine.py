@@ -146,6 +146,11 @@ class FirmwareTest(unittest.TestCase):
 class Handoff(unittest.TestCase):
     SETUP = "12345678-1234-1234-1234-123456789abc"
 
+    def test_setup_is_not_where_firmware_looks_on_its_own(self):
+        names = [name.lower() for name in handoff.IMAGE_FILES.values()]
+        self.assertNotIn("efi/boot/bootx64.efi", names)
+        self.assertIn(firmware.LOADER.lower().replace("\\", "/").lstrip("/"), names)
+
     def test_loader_entry_is_the_documented_one(self):
         text = (ROOT / "docs/handoff.md").read_text(encoding="utf-8")
         documented = re.search(r"```\n(title   Install.*?)```", text, re.DOTALL).group(1).replace("SETUP", self.SETUP)
