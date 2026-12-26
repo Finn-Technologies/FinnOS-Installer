@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FinnOS Installer
+Comment=Install FinnOS next to this system
+Exec=finnos-installer
+Icon=com.finntechnologies.finnos-installer
+Categories=System;
+Keywords=dual boot;partition;install;
+StartupNotify=true

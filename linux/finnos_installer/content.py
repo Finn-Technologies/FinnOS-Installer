@@ -1,0 +1,385 @@
+"""The words and rows on each page, the same for both toolkits. docs/design.md has the exact wording."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from .model import GIB, MIB, SETUP_SIZE, Choice, Part, PartKind, Report, Situation, Source, State, Step
+
+RELEASE_VERSION = "0.0.3"
+RELEASE_SIZE = 2_121_531_392
+
+
+def size(value: int) -> str:
+    if value >= GIB:
+        return f"{value / GIB:.1f}".removesuffix(".0") + " GB"
+    return f"{value / MIB:.0f} MB"
+
+
+def join(names: list[str], last: str = "and") -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} {last} {names[-1]}"
+
+
+@dataclass(frozen=True)
+class Notice:
+    """`kind` is info, success, warning or error."""
+
+    kind: str
+    title: str
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class Row:
+    icon: str
+    title: str
+    detail: str = ""
+    state: str = ""
+    state_name: str = ""
+    firmware_help: bool = False
+
+
+@dataclass(frozen=True)
+class CheckView:
+    title: str
+    detail: str
+    summary: Notice
+    rows: list[Row]
+    checking: bool = False
+    can_continue: bool = False
+    can_repeat: bool = False
+
+
+def check_view(system: str, report: Report | None = None, problem: str = "") -> CheckView:
+    title = f"Install FinnOS next to {system}"
+    detail = f"{system}, your apps and your files stay where they are."
+    if problem:
+        return CheckView(title, detail, Notice("error", "This PC could not be checked", problem), [], can_repeat=True)
+    if report is None:
+        return CheckView(title, detail, Notice("info", "Checking this PC"), [], checking=True)
+
+    rows = [
+        Row(
+            check.key,
+            check.title,
+            check.detail,
+            "success" if check.passed else "error",
+            "Ready" if check.passed else "Needs attention",
+            check.firmware_help and not check.passed,
+        )
+        for check in report.checks
+    ]
+    usable = report.usable_sources
+    if usable:
+        most = max(source.limits.maximum for source in usable)
+        rows.append(Row("space", "Free space", f"Up to {size(most)} for FinnOS", "success", "Ready"))
+    elif report.ready:
+        rows.append(Row("space", "Free space", "No space on this disk can be used safely.", "warning", "Needs attention"))
+    # Problems come first, so they are visible without scrolling.
+    rows.sort(key=lambda row: row.state == "success")
+
+    if not report.ready:
+        text = "Fix the items below to continue. Nothing on this PC has changed."
+        summary = Notice("warning", "This PC is not ready yet", text)
+    elif not usable:
+        text = "Next shows why, and what you can do about it. Nothing on this PC has changed."
+        summary = Notice("warning", "FinnOS needs space on this disk", text)
+    else:
+        summary = Notice("success", "This PC is ready", "Next, choose how much space FinnOS gets.")
+    return CheckView(title, detail, summary, rows, can_continue=report.ready, can_repeat=not report.can_install)
+
+
+@dataclass(frozen=True)
+class SourceRow:
+    title: str
+    detail: str
+    icon: str
+    usable: bool
+    selected: bool
+
+
+@dataclass(frozen=True)
+class SpaceView:
+    """Everything on the page that stays the same while the slider moves."""
+
+    title: str
+    detail: str
+    disk_name: str
+    disk_size: str
+    sources: list[SourceRow]
+    problem: Notice | None = None
+    range: str = ""
+    minimum: int = 0
+    maximum: int = 0
+
+
+@dataclass(frozen=True)
+class SpaceUse:
+    """What the chosen size means. `parts` go into the disk bar in this order."""
+
+    parts: list[Part]
+    summary: str
+    gigabytes: int = 0
+    keeps_title: str = ""
+    keeps_detail: str = ""
+    keeps: str = ""
+
+
+def _source_row(report: Report, source: Source, selected: bool) -> SourceRow:
+    if source.shrinks:
+        part = report.system_part
+        detail = source.problem or f"{size(source.free)} free. Its {source.filesystem} file system can shrink while {report.system} runs."
+        return SourceRow(f"Shrink {report.system}", detail, part.icon, source.usable, selected)
+    area = next(part for part in report.parts if part.key == source.part)
+    detail = source.problem or "No partition has to shrink."
+    if not source.problem and not source.limits.possible:
+        detail = f"FinnOS needs {size(source.limits.minimum + SETUP_SIZE)} here, with the space for setup."
+    return SourceRow(f"Use {size(area.size)} of unallocated space", detail, "unallocated", source.usable, selected)
+
+
+def space_view(report: Report, chosen: Source | None) -> SpaceView:
+    # A single usable place needs no question.
+    rows = [_source_row(report, source, source == chosen) for source in report.sources]
+    title = "Choose space for FinnOS"
+    if chosen is None:
+        return SpaceView(
+            title,
+            "FinnOS needs its own space on this disk.",
+            report.disk_name,
+            size(report.disk_size),
+            rows,
+            Notice("warning", "No space can be used safely", report.advice),
+        )
+    detail = (
+        f"The space comes from free space on the {report.system} drive."
+        if chosen.shrinks
+        else "The space comes from unallocated space on this disk."
+    )
+    limits = chosen.limits
+    return SpaceView(
+        title,
+        detail,
+        report.disk_name,
+        size(report.disk_size),
+        rows if len(rows) > 1 else [],
+        range=f"From {size(limits.minimum)} to {size(limits.maximum)}",
+        minimum=limits.minimum // GIB,
+        maximum=limits.maximum // GIB,
+    )
+
+
+def space_use(report: Report, choice: Choice | None) -> SpaceUse:
+    parts: list[Part] = []
+    small = 0
+    for part in report.parts:
+        if part.kind is PartKind.SMALL:
+            small += part.size
+            continue
+        if choice is None or part.key != choice.source.part:
+            parts.append(part)
+            continue
+        finnos = Part("finnos", "FinnOS", choice.size, PartKind.FINNOS, "disk")
+        rest = replace(part, size=part.size - choice.size)
+        if choice.source.shrinks:
+            parts += [rest, finnos]
+        else:
+            parts.append(finnos)
+            if rest.size >= GIB:
+                parts.append(rest)
+            else:
+                small += rest.size
+    if small:
+        parts.append(Part("small", "System partitions", small, PartKind.SMALL))
+    summary = ", ".join(f"{part.name} {size(part.size)}" for part in parts)
+    if choice is None:
+        return SpaceUse(parts, summary)
+
+    system = report.system_part
+    if choice.source.shrinks:
+        keeps = system.size - choice.size
+        detail = (
+            f"{size(choice.source.free - choice.size)} of it stays free. "
+            f"Setup also borrows {size(SETUP_SIZE)} until FinnOS is installed."
+        )
+    else:
+        keeps = system.size
+        detail = f"It is not changed. Setup also uses {size(SETUP_SIZE)} of the unallocated space until FinnOS is installed."
+    return SpaceUse(parts, summary, choice.size // GIB, f"{report.system} keeps", detail, size(keeps))
+
+
+@dataclass(frozen=True)
+class ReviewView:
+    title: str
+    detail: str
+    rows: list[Row]
+    warning: Notice
+
+
+def review_view(report: Report, choice: Choice) -> ReviewView:
+    system = report.system
+    before = report.system_part.size
+    if choice.source.shrinks:
+        change = (
+            f"Shrinks from {size(before)} to {size(before - choice.size)}. "
+            f"Setup also borrows {size(SETUP_SIZE)} until FinnOS is installed."
+        )
+    else:
+        change = (
+            f"Keeps its {size(before)}. FinnOS uses unallocated space, and setup uses {size(SETUP_SIZE)} "
+            "more of it until FinnOS is installed."
+        )
+    rows = [
+        Row(report.system_part.icon, system, change),
+        Row(
+            "download",
+            "FinnOS",
+            f"Version {RELEASE_VERSION} is downloaded ({size(RELEASE_SIZE)}) and installed in its own {size(choice.size)} partition.",
+        ),
+        Row(
+            "startup",
+            "Startup",
+            f"A menu lets you choose FinnOS or {system} each time the PC starts. FinnOS starts after 10 seconds.",
+        ),
+    ]
+    if others := report.other_systems:
+        rows.append(Row("other", join(others), "The partitions of other systems on this disk are not changed."))
+    return ReviewView(
+        "Review the changes",
+        "You can undo everything until FinnOS is installed.",
+        rows,
+        Notice(
+            "warning",
+            "Back up your files first",
+            f"Setup keeps {system} and your files, but a power cut or a failing drive during a disk change "
+            "can still cause data loss.",
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class ProgressView:
+    title: str
+    detail: str
+    rows: list[Row]
+    problem: Notice | None = None
+    can_cancel: bool = False
+
+
+def progress_view(system: str, step: Step, problem: str = "") -> ProgressView:
+    names = [
+        ("download", "Download and verify FinnOS"),
+        ("space", f"Make space next to {system}"),
+        ("disk", "Create the FinnOS partition"),
+        ("copy", "Copy setup files"),
+        ("restart", "Prepare the restart"),
+    ]
+    rows = []
+    for index, (icon, name) in enumerate(names):
+        if index < step:
+            state = ("success", "Done")
+        elif index > step:
+            state = ("waiting", "Waiting")
+        else:
+            state = ("error", "Failed") if problem else ("running", "Running")
+        rows.append(Row(icon, name, "", *state))
+    if step is Step.DOWNLOAD:
+        detail = "Nothing on the disk layout changes until the download is verified."
+    else:
+        detail = "Keep the PC on. This can take several minutes."
+    if problem:
+        return ProgressView("FinnOS could not be prepared", "", rows, Notice("error", "Setup stopped", problem))
+    return ProgressView("Preparing FinnOS", detail, rows, can_cancel=step is Step.DOWNLOAD)
+
+
+@dataclass(frozen=True)
+class StatusView:
+    icon: str
+    title: str
+    detail: str
+    primary: str = ""
+    secondary: str = ""
+    notice: Notice | None = None
+    log: str = ""
+
+
+def status_view(situation: Situation, problem: str = "") -> StatusView:
+    system = situation.system
+    match situation.state:
+        case State.RESTART:
+            view = StatusView(
+                "restart",
+                "Restart to install FinnOS",
+                "Save your work, then restart. FinnOS installs by itself and the PC restarts again when it is done. "
+                f"If anything goes wrong, {system} starts as usual.",
+                "Restart now",
+                "Undo",
+            )
+        case State.INSTALLED:
+            view = StatusView(
+                "success",
+                "FinnOS is installed",
+                f"Choose FinnOS or {system} each time the PC starts. Finish removes the temporary setup files "
+                f"and gives {size(SETUP_SIZE)} back to {system}.",
+                "Finish",
+            )
+            if situation.message:
+                view = replace(view, notice=Notice("warning", "Check your other systems", situation.message))
+        case State.FAILED:
+            view = StatusView(
+                "error",
+                "FinnOS was not installed",
+                f"{system} is still in place. Undo removes the FinnOS partitions and gives the space back to {system}.",
+                "Undo",
+                notice=Notice("error", "Setup stopped", situation.message),
+            )
+        case State.UNCONFIRMED:
+            view = StatusView(
+                "warning",
+                "Check whether FinnOS works",
+                "Setup did not report how it ended. Restart and choose FinnOS in the boot menu. If it starts, come back "
+                "here and keep it. If it does not start, or there is no menu, remove it to give the space back to "
+                f"{system}.",
+                "Keep FinnOS",
+                "Remove FinnOS",
+            )
+        case _:
+            view = StatusView(
+                "warning",
+                "Setup was interrupted",
+                f"Undo removes what was prepared and gives the space back to {system}. Then you can start again.",
+                "Undo",
+            )
+    if problem:
+        view = replace(view, notice=Notice("error", "That did not work", problem))
+    return replace(view, log=situation.log)
+
+
+def finished_view() -> StatusView:
+    return StatusView("success", "All done", "Restart whenever you want to try FinnOS.")
+
+
+@dataclass(frozen=True)
+class Question:
+    title: str
+    text: str
+    action: str
+    destructive: bool = False
+
+
+def remove_question(system: str) -> Question:
+    return Question(
+        "Remove FinnOS?",
+        "FinnOS may be installed and working. Removing it deletes FinnOS and everything saved in it. "
+        f"{system} stays as it is.",
+        "Remove",
+        destructive=True,
+    )
+
+
+def firmware_question(system: str) -> Question:
+    return Question(
+        "Restart to firmware settings?",
+        f"Save your work first. In the firmware settings, turn Secure Boot off, save, and start {system}. "
+        "Then open FinnOS Installer again.",
+        "Restart",
+    )
