@@ -654,8 +654,8 @@ class Ext4Image(DiskImage):
                             self.assertEqual(state.phase, shrink.READY, state.message)
                             self.assertTrue(ext4.is_clean(self.part(5)))
                         self.assert_shrunk()
-                        self.engine.undo()
-                        self.assert_undone()
+                    self.engine.undo()
+                    self.assert_undone()
 
     def test_undo_stopped_at_every_step(self):
         for target in ("firmware.restore_order", "firmware.restore_next", "firmware.remove_setup", "disk.delete", "disk.resize"):

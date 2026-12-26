@@ -277,8 +277,9 @@ class Shrink:
     def prove(self) -> None:
         self.screen("Checking this PC")
         self.check()
-        self.states.save(phase=PROVEN, attempts=0)
+        # The order comes first. Without it the next start would blame the firmware.
         firmware.put_first(self._own_entry(), self.plan.order)
+        self.states.save(phase=PROVEN, attempts=0)
 
     def shrink(self) -> None:
         if not firmware.is_first(self._own_entry()):
