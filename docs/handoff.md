@@ -155,6 +155,7 @@ It then adds a `FinnOS Setup` entry for `shrink.efi`, sets `BootNext` and lets t
 - **Commit:** the snapshot is flushed. Then ext4 gets a feature bit that no program knows, so nothing can mount it, and that is flushed. Then `committed` is saved. If ext4 is locked without that phase, setup removes the lock, because nothing else has changed.
 - **Lock during the copy:** the snapshot holds a locked superblock too. So ext4 stays locked in whatever order the kernel copies. The good first block is in the state file, and is written after `e2fsck` has checked the copy together with it.
 - **Changes:** before the commit, setup checks that the snapshot is valid and has room, that no change belongs to the reserved file, and that the file has not moved.
+- **No progress:** if the copy stands still for ten minutes, setup restarts the PC and continues.
 - **Attempts:** every phase except `committed` starts at most twice. After that setup restores the order and starts Linux.
 
 ### Startup order

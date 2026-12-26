@@ -475,7 +475,7 @@ class Ext4Image(DiskImage):
             for name in setup.SEEDS:
                 (root / name).write_text("new")
         states = shrink.StateFile(self.part(1))
-        shrink.Shrink(self.plan, states, "script", lambda text: None, power).run()
+        shrink.Shrink(self.plan, states, "script", lambda text: None, power, lambda: None).run()
         return states.state
 
     def shrink_all(self, starts=6):

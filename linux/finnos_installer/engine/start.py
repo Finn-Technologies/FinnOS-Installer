@@ -39,6 +39,11 @@ def restart(delay: float = 0) -> None:
     time.sleep(60)
 
 
+def restart_now() -> None:
+    """Without saving anything, because that can hang too."""
+    ctypes.CDLL(None).reboot(RESTART)
+
+
 def mount_basics() -> None:
     # There is no udev, so dmsetup has to make the names in /dev/mapper.
     ENVIRONMENT["DM_DISABLE_UDEV"] = "1"
@@ -119,7 +124,7 @@ def main() -> None:
         load_drivers()
         plan = shrink.Plan.load((APP / "shrink.json").read_text())
         states = shrink.StateFile(partition(plan.esp))
-        shrink.Shrink(plan, states, (APP / "finnos-setup.sh").read_text(), screen, is_powered).run()
+        shrink.Shrink(plan, states, (APP / "finnos-setup.sh").read_text(), screen, is_powered, restart_now).run()
         if states.state.phase == shrink.FAILED:
             log.info("kernel: %s", "\n".join(kernel_messages()[-40:]))
             screen("FinnOS was not installed.")

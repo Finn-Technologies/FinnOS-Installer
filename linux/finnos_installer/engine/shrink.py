@@ -16,7 +16,9 @@ import logging
 import os
 import struct
 import tempfile
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,8 @@ READY = "ready"
 FAILED = "failed"
 
 ATTEMPTS = 2
+STUCK = 600
+"""Seconds without progress in the copy before a restart"""
 
 
 @dataclass(frozen=True)
@@ -206,11 +210,43 @@ def reserve(device: str, folder: Path, size: int, need: int) -> snapshot.Extents
     return found
 
 
+@contextlib.contextmanager
+def watched(limit: float, stuck: Callable[[], None]) -> Iterator[Callable[[float], None]]:
+    """Calls `stuck` when the value given to the yielded function has not changed for `limit` seconds."""
+    seen, over = [-1.0, time.monotonic()], threading.Event()
+
+    def note(value: float) -> None:
+        if value != seen[0]:
+            seen[:] = [value, time.monotonic()]
+
+    def watch() -> None:
+        while not over.wait(limit / 10):
+            if time.monotonic() - seen[1] > limit:
+                stuck()
+                return
+
+    # A thread, because the tool that is asked for the progress can be what hangs.
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        yield note
+    finally:
+        over.set()
+
+
 class Shrink:
     """One start of the recovery system. `run` ends when the PC has to restart."""
 
-    def __init__(self, plan: Plan, states: StateFile, script: str, screen: Callable[[str], None], power: Callable[[], bool]):
+    def __init__(
+        self,
+        plan: Plan,
+        states: StateFile,
+        script: str,
+        screen: Callable[[str], None],
+        power: Callable[[], bool],
+        restart: Callable[[], None],
+    ):
         self.plan, self.states, self.script, self.screen, self.power = plan, states, script, screen, power
+        self.restart = restart
 
     @property
     def state(self) -> State:
@@ -337,8 +373,14 @@ class Shrink:
         if ext4.read(device).locked:
             self.screen(f"Saving the new size of {self.plan.system}. Do not switch the PC off.")
             place = list(self.state.store)
-            with snapshot.store(device, place) as store:
-                snapshot.merge(device, store, lambda fraction: self.screen(f"  {fraction:.0%}"))
+
+            def progress(fraction: float) -> None:
+                note(fraction)
+                self.screen(f"  {fraction:.0%}")
+
+            # The next start continues the copy.
+            with watched(STUCK, self.restart) as note, snapshot.store(device, place) as store:
+                snapshot.merge(device, store, progress)
             block = base64.b64decode(self.state.block)
             good = ext4.Superblock(block[ext4.SUPERBLOCK : ext4.SUPERBLOCK + 1024])
             with tempfile.TemporaryDirectory(dir="/run") as folder:

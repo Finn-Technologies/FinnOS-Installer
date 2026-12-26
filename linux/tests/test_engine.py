@@ -4,13 +4,14 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from finnos_installer import download, release
 from finnos_installer.engine import disk as disks
-from finnos_installer.engine import filesystems, firmware, handoff
+from finnos_installer.engine import filesystems, firmware, handoff, shrink
 from finnos_installer.engine.disk import Disk, Partition
 from finnos_installer.engine.setup import OUTSIDE, Engine, Saved, Store
 from finnos_installer.model import GIB, MIB, SETUP_SIZE, Cancelled, SetupError
@@ -197,6 +198,23 @@ class FileSystems(unittest.TestCase):
             self.assertEqual(shrinker.size, 25660751872)
         with mock.patch("finnos_installer.engine.filesystems.run", return_value=self.SHOW.format("2 FS bytes used 1")):
             self.assertIn("more than one drive", shrinker.problem("Fedora"))
+
+
+class Stuck(unittest.TestCase):
+    def test_restarts_without_progress(self):
+        stuck = threading.Event()
+        with shrink.watched(0.2, stuck.set) as note:
+            note(0.1)
+            self.assertTrue(stuck.wait(5))
+
+    def test_slow_progress_and_the_end_do_not_restart(self):
+        stuck = threading.Event()
+        with shrink.watched(1, stuck.set) as note:
+            for step in range(8):
+                note(step / 8)
+                time.sleep(0.2)
+        time.sleep(1.3)
+        self.assertFalse(stuck.is_set())
 
 
 class Download(unittest.TestCase):
