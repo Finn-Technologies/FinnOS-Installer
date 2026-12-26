@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from .. import release
+from ..content import size as text_size
 from ..model import GIB, MIB, SETUP_SIZE, Cancelled, Report, SetupError, Situation, State, Step
 from . import disk as disks
-from . import firmware, handoff, probe
+from . import firmware, handoff, probe, recovery, shrink
 from .disk import Disk, Partition
 from .probe import Found, Machine
 from .tools import mounted, run
@@ -30,6 +31,8 @@ PREPARING = "preparing"
 READY = "ready"
 OUTSIDE = "The disk was changed outside this app, so nothing was removed."
 FICLONE = 0x40049409
+IMAGE = ".finnos-setup-image"
+"""The FinnOS image at the top of an ext4 system, where the recovery system finds it."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,10 @@ class Saved:
     setup: Partition
     root: Partition
     stage: str = PREPARING
+    offline: bool = False
+    """The system shrinks during the restart. `order` and `next` are BootOrder and BootNext from before."""
+    order: str = ""
+    next: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Saved:
@@ -103,6 +110,15 @@ class Engine:
         if saved.stage != READY:
             return found
         disk = disks.find(saved.disk)
+        if saved.offline:
+            now = self._shrink_state(disk, saved)
+            if now is None:
+                return found
+            if now.phase == shrink.FAILED:
+                return replace(found, state=State.FAILED, message=now.message, log=now.log)
+            if now.phase != shrink.READY:
+                selected = firmware.is_setup_selected(saved.esp) or firmware.is_setup_first(saved.esp)
+                return replace(found, state=State.RESTART, selected=selected, offline=True, log=now.log)
         has_boot_files = self._has_boot_files(disk, saved)
         setup = disk.find(saved.setup.id)
         # Without the setup partition there is no result. Boot files mean that FinnOS may be installed.
@@ -134,6 +150,13 @@ class Engine:
             raise SetupError("The boot partition of this PC was not found.")
         return esp
 
+    def _shrink_state(self, disk: Disk, saved: Saved) -> shrink.State | None:
+        with mounted(disk.device(self._esp(disk, saved))) as root:
+            try:
+                return shrink.decode((root / shrink.STATE_FILE).read_bytes())
+            except FileNotFoundError:
+                return None
+
     def _has_boot_files(self, disk: Disk, saved: Saved) -> bool:
         with mounted(disk.device(self._esp(disk, saved))) as root:
             efi = probe.folder(root, "EFI")
@@ -156,7 +179,11 @@ class Engine:
         """`commit` is called right before the first change. After it, `cancelled` has no meaning."""
         if self.store.load() is not None:
             raise SetupError("An earlier setup has to be undone first.")
-        own = self.store.folder / release.FILE_NAME
+        before = probe.locate(self.machine)
+        shrinker = probe.file_system(before)
+        offline = bool(shrinker) and not shrinker.online and source == before.system.id
+        own = Path(self.machine.root, IMAGE) if offline else self.store.folder / release.FILE_NAME
+        keep = False
         try:
             self._take_image(image, own, cancelled)
             # The PC may have changed during a long download.
@@ -168,7 +195,11 @@ class Engine:
             handoff.write(self.store.folder / "partition-table.txt", run("sfdisk", "--dump", found.disk.path))
             self.store.save(saved)
             try:
-                self._apply(saved, found, own, progress)
+                if saved.offline:
+                    self._arm(saved, found, own, progress)
+                    keep = True
+                else:
+                    self._apply(saved, found, own, progress)
             except Exception as failure:
                 log.exception("Preparing stopped")
                 reason = str(failure) if isinstance(failure, SetupError) else f"Setup stopped: {failure}"
@@ -179,7 +210,8 @@ class Engine:
                     raise SetupError(f"{reason} The changes could not be undone yet: {error}") from failure
                 raise SetupError(f"{reason} The changes were undone, and the disk is as it was before.") from failure
         finally:
-            own.unlink(missing_ok=True)
+            if not keep:
+                own.unlink(missing_ok=True)
 
     def _take_image(self, image: Path, own: Path, cancelled: Callable[[], bool]) -> None:
         """Copies the download to where only root can change it, and checks the copy."""
@@ -196,7 +228,7 @@ class Engine:
                 # Shares the data on file systems that can, such as Btrfs. Later changes to the download stay out.
                 fcntl.ioctl(copy.fileno(), FICLONE, source)
             except OSError:
-                if shutil.disk_usage(self.store.folder).free < release.SIZE + GIB:
+                if shutil.disk_usage(own.parent).free < release.SIZE + GIB:
                     raise SetupError(
                         f"{self.machine.system} needs 3 GB of free space to check the download. Free up space, then try again."
                     ) from None
@@ -226,6 +258,7 @@ class Engine:
             area = next(area for area in disk.areas if f"free-{area.offset}" == key)
             layout = disks.plan(system, area.end, size, SETUP_SIZE, area.offset)
         setup_number, root_number, *_ = disk.free_numbers
+        startup = firmware.read()
         return Saved(
             system=report.system,
             disk=disk.id,
@@ -235,6 +268,9 @@ class Engine:
             system_size=layout.system_size,
             setup=Partition(str(uuid.uuid4()), disks.BASIC_DATA, setup_number, layout.setup_offset, SETUP_SIZE),
             root=Partition(str(uuid.uuid4()), disks.LINUX, root_number, layout.root_offset, layout.root_size),
+            offline=source.offline and layout.system_size < system.size,
+            order=startup.order,
+            next=startup.next,
         )
 
     def _apply(self, saved: Saved, found: Found, image: Path, progress: Callable[[Step, float | None], None]) -> None:
@@ -275,6 +311,45 @@ class Engine:
         self.store.save(replace(saved, stage=READY))
         firmware.select_setup(disk.path, saved.setup.number, saved.setup.id)
 
+    def _arm(self, saved: Saved, found: Found, image: Path, progress: Callable[[Step, float | None], None]) -> None:
+        """Prepares the system that shrinks ext4. The partitions only change after the restart."""
+        disk = found.disk
+        progress(Step.COPY, None)
+        plan = shrink.Plan(
+            system=saved.system,
+            disk=saved.disk,
+            esp=saved.esp,
+            before=saved.before,
+            system_size=saved.system_size,
+            setup=saved.setup,
+            root=saved.root,
+            partitions=disk.partitions,
+            uuid=found.contents[found.system.id].uuid,
+            image=f"/{image.name}",
+            order=saved.order,
+            next=saved.next,
+        )
+        with mounted(image, "loop", kind="iso9660") as media:
+            with mounted(media / recovery.LIVE, "loop", kind="squashfs") as live:
+                program = recovery.build(media, live, Path(__file__).parents[1], self.script, plan.text())
+        state = shrink.encode(shrink.State()).ljust(2 * shrink.SLOT, b"\0")
+        need, free = len(program) + len(state) + probe.MINIMUM_ESP_SPACE, probe.esp_space(disk)
+        if free < need:
+            raise SetupError(
+                f"The boot partition needs {text_size(need)} of free space for the shrink, and only {text_size(free)} is free."
+            )
+        with mounted(disk.device(self._esp(disk, saved)), write=True) as root:
+            handoff.write_bytes(root / handoff.SHRINK_FILE, program)
+            handoff.write_bytes(root / shrink.STATE_FILE, state)
+        if probe.esp_space(disk) < probe.MINIMUM_ESP_SPACE:
+            raise SetupError("The boot partition does not have enough free space for the shrink.")
+
+        progress(Step.RESTART, None)
+        # Saved first: once the firmware has the request, any restart may change the disk.
+        self.store.save(replace(saved, stage=READY))
+        esp = self._esp(disk, saved)
+        firmware.select_setup(disk.path, esp.number, esp.id, firmware.SHRINK_LOADER)
+
     @staticmethod
     def _verify(before: Disk, after: Disk, saved: Saved) -> None:
         expected = {part for part in before.partitions if part != saved.before}
@@ -285,9 +360,17 @@ class Engine:
     def select(self) -> None:
         """Chooses setup for the next startup again, in case an earlier restart did not reach it."""
         saved = self.store.load()
-        if saved is None or self.situation().state is not State.RESTART:
+        situation = self.situation()
+        if saved is None or situation.state is not State.RESTART:
             raise SetupError("FinnOS is not ready to install.")
         disk = disks.find(saved.disk)
+        if situation.offline:
+            esp = self._esp(disk, saved)
+            firmware.select_setup(disk.path, esp.number, esp.id, firmware.SHRINK_LOADER)
+            if self._shrink_state(disk, saved).phase != shrink.ARMED:
+                # A power cut during the shrink must not depend on a startup that is used up.
+                firmware.put_setup_first(esp.id)
+            return
         if self._created(disk, saved.setup) is None or self._created(disk, saved.root) is None:
             raise SetupError("The setup partitions are missing. Undo, then start again.")
         firmware.select_setup(disk.path, saved.setup.number, saved.setup.id)
@@ -303,6 +386,8 @@ class Engine:
         setup = self._created(disk, saved.setup)
         system = self._system(disk, saved)
         firmware.remove_setup(saved.setup.id)
+        if saved.offline:
+            self._disarm(disk, saved)
         if setup:
             disk = disks.delete(disk, setup)
         if saved.shrunk:
@@ -323,8 +408,12 @@ class Engine:
         found = [part for part in (self._created(disk, saved.root), self._created(disk, saved.setup)) if part]
         system = self._system(disk, saved)
         esp = self._esp(disk, saved)
+        if saved.offline and probe.locate(self.machine).system.id != system.id:
+            raise SetupError(f"Start {saved.system} from the partition FinnOS was made next to, then try again.")
         self.store.save(replace(saved, stage=PREPARING))
         firmware.remove_setup(saved.setup.id)
+        if saved.offline:
+            self._disarm(disk, saved)
         # Setup only starts on a PC without this folder, so it can only be from this setup.
         with mounted(disk.device(esp)) as root:
             efi = probe.folder(root, "EFI")
@@ -338,6 +427,23 @@ class Engine:
         if saved.shrunk:
             self._grow(disk, system, saved.before.size)
         self.store.clear()
+
+    def _disarm(self, disk: Disk, saved: Saved) -> None:
+        """Puts the startup order back and removes what the shrink needed. The state file goes last, so this can repeat."""
+        state = self._shrink_state(disk, saved)
+        numbers = {entry.number for entry in firmware.read().setup_entries(saved.esp)}
+        firmware.restore_order(numbers, saved.order)
+        # After a failure setup has put BootNext back by itself, and a startup since then used it.
+        if state and state.phase != shrink.FAILED:
+            firmware.restore_next(numbers, saved.next)
+        firmware.remove_setup(saved.esp)
+        for name in (shrink.RESERVED, IMAGE):
+            Path(self.machine.root, name).unlink(missing_ok=True)
+        with mounted(disk.device(self._esp(disk, saved)), write=True) as root:
+            for name in (handoff.SHRINK_FILE, shrink.STATE_FILE):
+                (root / name).unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                (root / handoff.SHRINK_FOLDER).rmdir()
 
     @staticmethod
     def _created(disk: Disk, part: Partition) -> Partition | None:

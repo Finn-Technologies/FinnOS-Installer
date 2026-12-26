@@ -17,6 +17,10 @@ FOLDER = "finnos-setup"
 # file of that name on the drive. That has to stay the one of that system.
 BOOT_FILE = "EFI/finnos-setup/BOOTX64.EFI"
 
+# On the boot partition of the PC, only while ext4 has to shrink.
+SHRINK_FOLDER = "EFI/finnos-setup"
+SHRINK_FILE = f"{SHRINK_FOLDER}/shrink.efi"
+
 # As named in the image, and as copied to the setup partition.
 IMAGE_FILES = {
     "EFI/BOOT/BOOTx64.EFI": BOOT_FILE,
@@ -60,9 +64,13 @@ def parse_result(text: str) -> dict[str, str] | None:
 
 
 def write(path: Path, text: str) -> None:
+    write_bytes(path, text.encode())
+
+
+def write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as file:
-        file.write(text)
+    with open(path, "wb") as file:
+        file.write(data)
         file.flush()
         os.fsync(file.fileno())
 

@@ -3,7 +3,9 @@
 Run it with `sudo make disk-test`.
 """
 
+import contextlib
 import hashlib
+import importlib
 import os
 import shutil
 import subprocess
@@ -15,7 +17,7 @@ from unittest import mock
 
 from finnos_installer import release
 from finnos_installer.engine import disk as disks
-from finnos_installer.engine import handoff, probe, tools
+from finnos_installer.engine import ext4, firmware, handoff, probe, setup, shrink, snapshot, tools
 from finnos_installer.engine.probe import Machine
 from finnos_installer.engine.setup import Engine
 from finnos_installer.model import GIB, MIB, Cancelled, SetupError, State, Step
@@ -29,6 +31,10 @@ def sh(*words, text=None):
     if done.returncode:
         raise AssertionError(f"{words}: {done.stderr or done.stdout}")
     return done.stdout
+
+
+class Killed(BaseException):
+    """A power cut."""
 
 
 class Firmware:
@@ -47,13 +53,18 @@ class Firmware:
             disk, number = words[words.index("--disk") + 1], int(words[words.index("--part") + 1])
             part = next(part for part in disks.read(disk).partitions if part.number == number)
             label, loader = words[words.index("--label") + 1], words[words.index("--loader") + 1]
-            self.entries["0007"] = f"Boot0007* {label}\tHD({number},GPT,{part.id},0x0,0x0)/{loader}"
+            free = next(name for name in ("0007", "0008") if name not in self.entries)
+            self.entries[free] = f"Boot{free}* {label}\tHD({number},GPT,{part.id},0x0,0x0)/{loader}"
         elif "--bootnext" in words:
             self.next = words[-1]
         elif "--delete-bootnext" in words:
             self.next = ""
         elif "--delete-bootnum" in words:
-            del self.entries[words[words.index("--bootnum") + 1]]
+            gone = words[words.index("--bootnum") + 1]
+            del self.entries[gone]
+            self.order = ",".join(name for name in self.order.split(",") if name != gone)
+        elif "--bootorder" in words:
+            self.order = words[-1]
         lines = [f"BootNext: {self.next}"] if self.next else []
         return "\n".join([*lines, "BootCurrent: 0000", f"BootOrder: {self.order}", *self.entries.values()]) + "\n"
 
@@ -411,21 +422,268 @@ class BtrfsImage(DiskImage):
 class Ext4Image(DiskImage):
     ROOT_KIND = "ext4"
 
+    def setUp(self):
+        super().setUp()
+        # The real one needs the kernel and tools of the FinnOS image. The steps it runs are the same.
+        real = setup.mounted
+
+        def mounted(device, *options, **settings):
+            return contextlib.nullcontext(self.temp) if settings.get("kind") == "squashfs" else real(device, *options, **settings)
+
+        def build(media, live, package, script, plan):
+            self.plan = shrink.Plan.load(plan)
+            return bytes(40 * MIB)
+
+        self.stack.enter_context(mock.patch("finnos_installer.engine.setup.mounted", mounted))
+        self.stack.enter_context(mock.patch("finnos_installer.engine.recovery.build", build))
+        self.firmware.entries["0003"] = "Boot0003* Other"
+        self.firmware.order, self.firmware.next = "0003,0000", "0003"
+
     def assert_undone(self):
         self.assertEqual(disks.read(self.loop), self.before)
         self.assertIs(self.engine.situation().state, State.NOT_STARTED)
+        self.assertEqual(sorted(self.firmware.entries), ["0000", "0003"])
+        self.assertEqual((self.firmware.order, self.firmware.next), ("0003,0000", "0003"))
+        self.assert_files_unchanged()
+        self.assertFalse([file.name for file in self.root.glob(".finnos*")])
+        with probe.mounted(self.part(1)) as root:
+            self.assertFalse((root / "EFI/finnos-setup").exists())
+        self.assertGreater(ext4.read(self.part(5)).size, self.system.size - 256 * MIB)
 
-    def test_never_shrinks(self):
-        shrink = self.engine.check().sources[0]
-        self.assertTrue(shrink.shrinks)
-        self.assertFalse(shrink.usable)
-        self.assertIn("ext4", shrink.problem)
+    def assert_files_unchanged(self):
+        # The boot partition gets files for a while, which changes its first bytes for good.
+        now = self.fingerprints()
+        self.assertEqual({**now, 1: ""}, {**self.fingerprint, 1: ""})
+        with probe.mounted(self.part(1)) as root:
+            self.assertEqual((root / "EFI/Microsoft/Boot/bootmgfw.efi").read_text(), "Microsoft/Boot/bootmgfw.efi")
+
+    @contextlib.contextmanager
+    def stopped(self):
+        """The running system is not started while setup works."""
+        sh("umount", self.root)
+        try:
+            yield
+        finally:
+            snapshot.clean_up()
+            sh("mount", self.part(5), self.root)
+
+    def start_setup(self, power=lambda: True):
+        self.firmware.next = ""
+        states = shrink.StateFile(self.part(1))
+        shrink.Shrink(self.plan, states, "script", lambda text: None, power).run()
+        return states.state
+
+    def shrink_all(self, starts=6):
+        for _ in range(starts):
+            state = self.start_setup()
+            if state.phase in (shrink.READY, shrink.FAILED):
+                return state
+        raise AssertionError(f"still {state.phase}")
+
+    def assert_shrunk(self):
+        disk = disks.read(self.loop)
+        self.assertEqual(set(disk.partitions), self.plan.layout(after=True))
+        self.assertLessEqual(ext4.read(self.part(5)).size, self.plan.system_size)
+        self.assertEqual(self.firmware.order, "0003,0000")
+        self.assertTrue(firmware.is_setup_selected(self.plan.setup.id))
+        self.assert_files_unchanged()
+
+    def test_shrink_then_undo(self):
+        source = self.source(True)
+        self.assertTrue(source.offline)
+        self.prepare(True, 40 * GIB)
+        self.assertEqual(disks.read(self.loop), self.before)
+        self.assertEqual(self.firmware.order, "0003,0000")
+        found = self.engine.situation()
+        self.assertEqual((found.state, found.offline, found.selected), (State.RESTART, True, True))
+        with self.stopped():
+            self.assertEqual(self.start_setup().phase, shrink.PROVEN)
+            self.assertEqual(self.firmware.order, "0007,0003,0000")
+            self.assertEqual(self.shrink_all().phase, shrink.READY)
+            self.assertTrue(ext4.is_clean(self.part(5)))
+        self.assert_shrunk()
+        found = self.engine.situation()
+        self.assertEqual((found.state, found.offline, found.selected), (State.RESTART, False, True))
+        self.engine.undo()
+        self.assert_undone()
+
+    def test_shrink_then_finish(self):
+        self.prepare(True, 40 * GIB)
+        with self.stopped():
+            self.shrink_all()
+        self.write_setup("result.txt", "version=1\nstatus=success\n")
+        self.engine.finish()
+        self.assertIs(self.engine.situation().state, State.NOT_STARTED)
+        self.assertEqual(sorted(self.firmware.entries), ["0000", "0003"])
+        self.assertEqual((self.firmware.order, self.firmware.next), ("0003,0000", "0003"))
+        disk = disks.read(self.loop)
+        self.assertEqual(disk.find(self.system.id).end, self.plan.root.offset)
+        self.assertIsNone(disk.find(self.plan.setup.id))
+        self.assert_files_unchanged()
+
+    def test_undo_before_the_restart_and_between_starts(self):
+        self.prepare(True, 40 * GIB)
+        self.engine.undo()
+        self.assert_undone()
+        self.prepare(True, 40 * GIB)
+        with self.stopped():
+            self.start_setup()
+        self.engine.undo()
+        self.assert_undone()
+
+    def test_other_changes_of_the_startup_order_stay(self):
+        self.prepare(True, 40 * GIB)
+        with self.stopped():
+            self.start_setup()
+        self.firmware.entries["0005"] = "Boot0005* New"
+        self.firmware.order, self.firmware.next = "0005,0007,0003,0000", "0005"
+        self.engine.undo()
+        self.assertEqual((self.firmware.order, self.firmware.next), ("0005,0003,0000", "0005"))
+
+    def test_refusals_put_everything_back(self):
+        def low_battery():
+            return self.start_setup(power=lambda: False)
+
+        def lost_order():
+            self.start_setup()
+            self.firmware.order = "0003,0000"
+            return self.start_setup()
+
+        def not_unmounted():
+            self.start_setup()
+            sh("debugfs", "-w", "-R", "set_super_value state 0", self.part(5))
+            state = self.start_setup()
+            sh("debugfs", "-w", "-R", "set_super_value state 1", self.part(5))
+            return state
+
+        def changed_disk():
+            self.start_setup()
+            changed = shrink.Plan.load(self.plan.text())
+            object.__setattr__(changed, "partitions", changed.partitions[1:])
+            self.plan, real = changed, self.plan
+            state = self.start_setup()
+            self.plan = real
+            return state
+
+        for refuse, text in (
+            (low_battery, "battery"),
+            (lost_order, "startup order"),
+            (not_unmounted, "shut down"),
+            (changed_disk, "changed"),
+        ):
+            with self.subTest(refuse.__name__):
+                self.firmware.next = "0003"
+                self.prepare(True, 40 * GIB)
+                with self.stopped():
+                    state = refuse()
+                self.assertEqual(state.phase, shrink.FAILED)
+                self.assertIn(text, state.message)
+                self.assertEqual((self.firmware.order, self.firmware.next), ("0003,0000", "0003"))
+                self.assertEqual(disks.read(self.loop), self.before)
+                found = self.engine.situation()
+                self.assertIs(found.state, State.FAILED)
+                self.assertIn(text, found.message)
+                self.engine.undo()
+                self.assert_undone()
+
+    def test_grown_again_after_the_shrink(self):
+        """Some systems make their file system as large as the partition at each start."""
+        self.prepare(True, 40 * GIB)
+        with self.stopped(), self.stop_at("finnos_installer.engine.disk.replace_table", 0, before=True):
+            self.start_setup()
+            with self.assertRaises(Killed):
+                self.start_setup()
+        sh("resize2fs", self.part(5))
+        with self.stopped():
+            self.assertEqual(self.shrink_all().phase, shrink.READY)
+        self.assert_shrunk()
+
+    @contextlib.contextmanager
+    def stop_at(self, target, number, before):
+        """Stops like a power cut, before or after a certain use of a function."""
+        module, name = target.rsplit(".", 1)
+        owner = importlib.import_module(module) if not module.endswith("StateFile") else shrink.StateFile
+        real, calls = getattr(owner, name), []
+
+        def replacement(*words, **settings):
+            calls.append(name)
+            stop = len(calls) == number + 1
+            if stop and before:
+                raise Killed
+            result = real(*words, **settings)
+            if stop:
+                raise Killed
+            return result
+
+        with mock.patch.object(owner, name, replacement):
+            yield calls
+
+    def test_stopped_at_every_write(self):
+        engine = "finnos_installer.engine"
+        counts = {
+            f"{engine}.shrink.StateFile.save": 0,
+            f"{engine}.ext4.write": 0,
+            f"{engine}.shrink.reserve": 0,
+            f"{engine}.snapshot.flush": 0,
+            f"{engine}.snapshot.merge": 0,
+            f"{engine}.disk.replace_table": 0,
+            f"{engine}.handoff.fill": 0,
+            f"{engine}.firmware.set_order": 0,
+            f"{engine}.firmware.restore_order": 0,
+            f"{engine}.firmware.select_setup": 0,
+        }
+        self.prepare(True, 40 * GIB)
+        with self.stopped(), contextlib.ExitStack() as stack:
+            seen = {target: stack.enter_context(self.stop_at(target, 99, True)) for target in counts}
+            self.shrink_all()
+        self.engine.undo()
+        for target in counts:
+            counts[target] = len(seen[target])
+            self.assertTrue(counts[target], target)
+        for target, count in counts.items():
+            for number in range(count):
+                for before in (True, False):
+                    with self.subTest(target=target, number=number, before=before):
+                        self.firmware.next = "0003"
+                        self.prepare(True, 40 * GIB)
+                        with self.stopped():
+                            with self.stop_at(target, number, before), self.assertRaises(Killed):
+                                self.shrink_all()
+                            snapshot.clean_up()
+                            state = self.shrink_all()
+                            self.assertEqual(state.phase, shrink.READY, state.message)
+                            self.assertTrue(ext4.is_clean(self.part(5)))
+                        self.assert_shrunk()
+                        self.engine.undo()
+                        self.assert_undone()
+
+    def test_undo_stopped_at_every_step(self):
+        for target in ("firmware.restore_order", "firmware.restore_next", "firmware.remove_setup", "disk.delete", "disk.resize"):
+            for before in (True, False):
+                with self.subTest(target=target, before=before):
+                    self.firmware.next = "0003"
+                    self.prepare(True, 40 * GIB)
+                    with self.stopped():
+                        self.shrink_all()
+                    with self.stop_at(f"finnos_installer.engine.{target}", 0, before), self.assertRaises(Killed):
+                        self.engine.undo()
+                    self.engine.undo()
+                    self.assert_undone()
+
+    def test_small_boot_partition(self):
+        with probe.mounted(self.part(1), write=True) as root:
+            (root / "large").write_bytes(bytes(60 * MIB))
+        source = self.engine.check().sources[0]
+        self.assertFalse(source.usable)
+        self.assertRegex(source.problem, r"needs 55 MB .* only \d+ MB is free")
+        self.prepare(False, 30 * GIB)
+        self.engine.undo()
 
     def test_unallocated_space_then_undo(self):
         self.prepare(False, 30 * GIB)
         self.assertIn(self.system, disks.read(self.loop).partitions)
         self.engine.undo()
-        self.assert_undone()
+        self.assertEqual(disks.read(self.loop), self.before)
         self.assertEqual(self.fingerprints(), self.fingerprint)
 
 

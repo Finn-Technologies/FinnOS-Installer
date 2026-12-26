@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..model import GIB, SetupError
+from ..model import GIB, MIB, SetupError
 from . import ext4, shrink
 from .tools import run
 
@@ -79,15 +79,36 @@ class Ext4:
     def size(self) -> int:
         return ext4.read(self.device).size
 
-    def releases(self, pending: int) -> int:
-        """The most the file system can give away in whole GiB, with room for `pending` new bytes and the changes."""
+    def releases(self, pending: int, reserve: int) -> int:
+        """The most the file system can give away in whole GiB, with room for `pending` new bytes and the changes.
+
+        `reserve` stays free afterwards.
+        """
+        # The tools read the drive, and the system may not have written everything yet.
+        run("sync")
         superblock, usage = ext4.read(self.device), ext4.usage(self.device)
         least = ext4.minimum(self.device) + pending
-        for amount in range(superblock.size // GIB, 0, -1):
+
+        def fits(amount: int) -> bool:
             size = superblock.size - amount * GIB
-            if size > 0 and shrink.needed_space(usage, superblock.inodes_in_use, least, size) <= size:
-                return amount * GIB
-        return 0
+            return least + reserve <= size and shrink.needed_space(usage, superblock.inodes_in_use, least, size) <= size
+
+        low, high = 0, superblock.size // GIB
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (middle, high) if fits(middle) else (low, middle - 1)
+        return low * GIB
+
+    def resize(self, size: int) -> None:
+        """Only grows, which ext4 can do while its system runs."""
+        if size < self.size:
+            raise SetupError("The ext4 file system is larger than its partition should be.")
+        if size - self.size < MIB:
+            return
+        run("resize2fs", self.device, f"{size // 1024}K")
+        # resize2fs leaves out a last piece that is too small to use.
+        if not size - 256 * MIB <= self.size <= size:
+            raise SetupError("The ext4 file system does not have the size setup asked for.")
 
 
 REASONS = {

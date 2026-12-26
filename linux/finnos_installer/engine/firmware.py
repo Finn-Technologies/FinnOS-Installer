@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..model import SetupError
-from .handoff import BOOT_FILE
+from .handoff import BOOT_FILE, SHRINK_FILE
 from .tools import run
 
 EFIVARS = Path("/sys/firmware/efi/efivars")
 GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 SETUP_NAME = "FinnOS Setup"
 LOADER = "\\" + BOOT_FILE.replace("/", "\\")
+SHRINK_LOADER = "\\" + SHRINK_FILE.replace("/", "\\")
 
 
 @dataclass(frozen=True)
@@ -72,11 +73,11 @@ def is_setup_selected(partition: str) -> bool:
     return startup.next.upper() in {entry.number for entry in startup.setup_entries(partition)}
 
 
-def select_setup(disk: str, number: int, partition: str) -> None:
+def select_setup(disk: str, number: int, partition: str, loader: str = LOADER) -> None:
     """Starts setup once. The usual order stays, so the same system starts again if setup does not run."""
     before = read()
     if not before.setup_entries(partition):
-        run("efibootmgr", "--create-only", "--disk", disk, "--part", str(number), "--label", SETUP_NAME, "--loader", LOADER)
+        run("efibootmgr", "--create-only", "--disk", disk, "--part", str(number), "--label", SETUP_NAME, "--loader", loader)
     entries = read().setup_entries(partition)
     if len(entries) != 1:
         raise SetupError("The firmware of this PC did not save the startup entry.")
@@ -121,6 +122,16 @@ def put_first(number: str, order: str) -> None:
 
 def is_first(number: str) -> bool:
     return read().order.upper().split(",")[0] == number
+
+
+def is_setup_first(partition: str) -> bool:
+    return any(is_first(entry.number) for entry in read().setup_entries(partition))
+
+
+def put_setup_first(partition: str) -> None:
+    startup = read()
+    for entry in startup.setup_entries(partition):
+        put_first(entry.number, startup.order)
 
 
 def restore_order(numbers: set[str], order: str) -> None:

@@ -182,7 +182,8 @@ class FileSystems(unittest.TestCase):
 
     def test_reasons(self):
         self.assertEqual(filesystems.reason("btrfs", "Fedora"), "")
-        self.assertIn("ext4", filesystems.reason("ext4", "Debian"))
+        self.assertEqual(filesystems.reason("ext4", "Debian"), "")
+        self.assertIn("ext3", filesystems.reason("ext3", "Debian"))
         self.assertIn("cannot shrink", filesystems.reason("xfs", "Fedora"))
         self.assertIn("f2fs", filesystems.reason("f2fs", "Arch"))
 

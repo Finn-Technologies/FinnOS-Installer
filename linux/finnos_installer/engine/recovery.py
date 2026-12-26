@@ -15,6 +15,7 @@ from pathlib import Path
 from ..model import SetupError
 
 STUB = "usr/lib/systemd/boot/efi/linuxx64.efi.stub"
+LIVE = "finn/x86_64/airootfs.sfs"
 KERNEL = "finn/boot/x86_64/vmlinuz-linux"
 TOOLS = """blkid blockdev dmsetup dumpe2fs e2fsck efibootmgr fallocate kmod losetup lsblk mkfs.fat mount partx python3.14
 resize2fs sfdisk sync umount wipefs""".split()

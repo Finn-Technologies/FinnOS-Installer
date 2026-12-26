@@ -284,7 +284,7 @@ class ProgressView:
     can_cancel: bool = False
 
 
-def progress_view(system: str, step: Step, problem: str = "") -> ProgressView:
+def progress_view(system: str, step: Step, problem: str = "", offline: bool = False) -> ProgressView:
     names = [
         ("download", "Download and verify FinnOS"),
         ("space", f"Make space next to {system}"),
@@ -294,6 +294,9 @@ def progress_view(system: str, step: Step, problem: str = "") -> ProgressView:
     ]
     rows = []
     for index, (icon, name) in enumerate(names):
+        # The disk only changes during the restart, so these steps are not part of the preparation.
+        if offline and index in (Step.SPACE, Step.PARTITION):
+            continue
         if index < step:
             state = ("success", "Done")
         elif index > step:

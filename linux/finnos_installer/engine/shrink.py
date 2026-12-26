@@ -30,8 +30,7 @@ from .tools import mounted, run
 
 log = logging.getLogger(__name__)
 
-FOLDER = "EFI/finnos-setup"
-STATE_FILE = f"{FOLDER}/shrink.state"
+STATE_FILE = f"{handoff.SHRINK_FOLDER}/shrink.state"
 SLOT = 128 * 1024
 RESERVED = ".finnos-setup-space"
 FIBMAP, FIGETBSZ = 1, 2
