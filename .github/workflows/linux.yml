@@ -39,7 +39,7 @@ jobs:
     container:
       image: ${{ matrix.image }}
       # The disk test needs loop devices. It only changes its own image.
-      options: --privileged -v /dev:/dev
+      options: --privileged -v /dev:/dev -v /lib/modules:/lib/modules:ro
     steps:
       - name: Install the build tools
         run: |
@@ -70,7 +70,9 @@ jobs:
           useradd -m tester || true
           runuser -u tester -- linux/tests/open-pages.sh
       - name: Install and undo on a disk image
-        run: make -C linux disk-test
+        run: |
+          modprobe dm-snapshot
+          make -C linux disk-test
       - uses: actions/upload-artifact@v4
         with:
           name: FinnOS-Installer-${{ matrix.name }}

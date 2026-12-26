@@ -83,7 +83,7 @@ An app on another system must keep the number of every existing partition. Give 
 3. Set `BootNext` to it.
 4. Restart when the user says so.
 
-`BootNext` works for one startup. If setup does not start or finish, the PC starts the same system as before. Before removing the entry, check that it still has that name, because another tool can reuse the number.
+`BootNext` works for one startup, and `BootOrder` stays as it is. The only exception is [shrinking ext4](#shrinking-ext4-during-the-restart). If setup does not start or finish, the PC starts the same system as before. Before removing the entry, check that it still has that name, because another tool can reuse the number.
 
 On Linux, `efibootmgr --create` also adds the entry to `BootOrder`. Use `--create-only`, then `--bootnext`.
 
@@ -128,6 +128,44 @@ Not in the menu:
 - The `FinnOS` firmware entry can stay after Undo, because System Integrity Protection stops the app from removing it. Undo reports this with `entry_left`, and the app tells the user.
 - The privileged tool detects the T2 chip itself right before the first disk change. A T2 image is one whose `loader/entries` have the options below. Setup stops if the image does not fit the Mac or the Mac gives no clear answer.
 - A disk with a T2 image needs `intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000` in `options`.
+
+## Shrinking ext4 during the restart
+
+Only the Linux app does this. It happens before the live system starts, and it does not change `plan.conf` or the script. When it is done, the disk looks as if the app had prepared it while Linux was running.
+
+The app keeps the FinnOS image in `/.finnos-setup-image` and adds two files to the EFI system partition. No partition changes yet.
+
+| File | Contents |
+| :--- | :--- |
+| `EFI/finnos-setup/shrink.efi` | Kernel and tools of the FinnOS image, the engine of the app, and the plan with the exact layout, `BootOrder` and `BootNext` from before |
+| `EFI/finnos-setup/shrink.state` | Two slots with a checksum and a counter. Each change overwrites the older one, so a power cut leaves the other. |
+
+It then adds a `FinnOS Setup` entry for `shrink.efi`, sets `BootNext` and lets the user restart.
+
+| Phase saved | What the next start of `shrink.efi` does | After a power cut |
+| :--- | :--- | :--- |
+| `armed` | Checks the disk and ext4, puts its entry first in `BootOrder`, restarts | Linux starts |
+| `proven` | Stops unless it is first in `BootOrder`. Reserves a file for the changes, shrinks a snapshot, checks it, then commits | Setup starts again with a new snapshot. It never uses an old one. |
+| `committed` | Copies the changes to the partition with `snapshot-merge`, checks the result, unlocks ext4 | Setup starts by itself and continues. Linux cannot start. |
+| `shrunk` | Reads the size again, runs `e2fsck -fn`, then writes the new partition table at once | Setup repeats the step. If Linux has grown ext4 again, it goes back to `proven`. |
+| `partitioned` | Fills the setup partition as described above | Setup repeats the step |
+| `ready` | Restores `BootOrder`, adds the usual entry and sets `BootNext` | Linux starts, and the app offers the restart |
+| `failed` | Nothing. `BootOrder` and `BootNext` are restored first, and the app shows the reason. | Linux starts |
+
+- **Commit:** the snapshot is flushed. Then ext4 gets a feature bit that no program knows, so nothing can mount it, and that is flushed. Then `committed` is saved. If ext4 is locked without that phase, setup removes the lock, because nothing else has changed.
+- **Lock during the copy:** the snapshot holds a locked superblock too. So ext4 stays locked in whatever order the kernel copies. The good first block is in the state file, and is written after `e2fsck` has checked the copy together with it.
+- **Changes:** before the commit, setup checks that the snapshot is valid and has room, that no change belongs to the reserved file, and that the file has not moved.
+- **Attempts:** every phase except `committed` starts at most twice. After that setup restores the order and starts Linux.
+
+### Startup order
+
+This is the only time setup is first in `BootOrder`. `BootNext` is used up by one startup, so after a power cut during the copy the PC would try to start a Linux that cannot be mounted.
+
+Setup restores the exact `BootOrder` and `BootNext` after a success, a refusal or an error, and the app does so for Undo and Finish. If another tool changed the order meanwhile, only the entry of setup is removed. If another tool chose a `BootNext`, that one stays.
+
+### Undo
+
+Undo restores the startup order, deletes the partitions, grows the partition and then grows ext4, all while Linux runs. It also deletes the two files, the image and `/.finnos-setup-space`, which holds the changes.
 
 ## Result
 

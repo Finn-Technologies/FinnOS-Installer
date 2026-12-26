@@ -15,7 +15,7 @@ The app has two front ends over one engine. On KDE Plasma, LXQt and other deskto
 | :--- | :--- |
 | Unallocated space | Uses it. This is the first choice, because no partition changes. |
 | Btrfs, the default on Fedora | Shrinks it while the system runs. |
-| ext4, the default on Debian | Cannot shrink while the system runs. The app explains how to make unallocated space with GParted from a live system. |
+| ext4, the default on Debian | Shrinks it during the restart, see [below](#shrinking-ext4). The EFI system partition needs 55 MB of free space for this. |
 | XFS and others | Cannot shrink here. The app asks for unallocated space. |
 
 The app refuses a disk that has LUKS, BitLocker, LVM, RAID or ZFS on it, a hybrid partition table, or contents it cannot tell apart. It also refuses Btrfs file systems on several drives, and live or image-based systems such as Fedora Silverblue.
@@ -48,9 +48,21 @@ Choose the toolkit by hand with `finnos-installer --toolkit gtk`, `--toolkit qt`
 - Partitions are found by GUID and checked by type, number, position and size. Existing ones keep their numbers, because many boot loaders depend on them.
 - What is needed to undo is saved in `/var/lib/finnos-installer` before each change. A copy of the old partition table is there too, in `partition-table.txt`.
 - **Finish** and **Undo** can run again if they were interrupted.
-- The firmware starts setup once through `BootNext`. `BootOrder` stays as it is until FinnOS is installed.
+- The firmware starts setup once through `BootNext`. `BootOrder` stays as it is until FinnOS is installed, except while ext4 shrinks.
 - FinnOS goes to the end of the space it comes from. If there is unallocated space behind a system that shrinks, FinnOS uses that first. It would grow into it anyway on its first start.
 - Undo also removes the startup entry FinnOS made for itself, if it points into the `EFI/FinnOS` folder that Undo deletes.
+
+### Shrinking ext4
+
+ext4 cannot shrink while its system runs, and `resize2fs` can damage files if the power goes out while it works. So the app puts a small recovery system on the EFI system partition. It starts without Linux and shrinks a snapshot. The real file system only changes once the result has passed `e2fsck`. After a power cut the recovery system starts by itself and continues. [docs/handoff.md](../docs/handoff.md#shrinking-ext4-during-the-restart) describes each step.
+
+The PC restarts more than once, and Linux cannot start while the changes are copied. The app refuses ext4 file systems with errors, with features it does not know, or without enough free space for FinnOS and the changes.
+
+Some things cannot be made safe. Have a backup, because these can cost data or leave a PC that needs help to start:
+
+- A drive that fails during the shrink.
+- A drive that reports data as saved when it is not, and then loses power.
+- Firmware that loses its startup entries while the changes are copied. Linux then cannot start, and setup does not start by itself. Start `EFI/finnos-setup/shrink.efi` on the EFI system partition from the firmware or a UEFI shell, and it finishes the copy.
 
 ## Code
 
