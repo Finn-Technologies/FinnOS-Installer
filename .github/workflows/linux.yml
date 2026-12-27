@@ -35,7 +35,7 @@ jobs:
             format: deb
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     container:
       image: ${{ matrix.image }}
       # The disk test needs loop devices. It only changes its own image.

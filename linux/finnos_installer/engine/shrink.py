@@ -201,7 +201,12 @@ def reserve(device: str, folder: Path, size: int, need: int) -> snapshot.Extents
                 run("fallocate", "--punch-hole", "--offset", str(start), "--length", str(length), place, keep=(file,))
         os.fsync(file)
         found = ext4.extents(file)
-        os.link(place, path, follow_symlinks=True)
+        # Python before 3.14 only follows the link if it gets a folder.
+        parent = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.link(place, RESERVED, dst_dir_fd=parent, follow_symlinks=True)
+        finally:
+            os.close(parent)
         os.fsync(file)
     finally:
         os.close(file)

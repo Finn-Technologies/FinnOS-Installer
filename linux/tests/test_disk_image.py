@@ -436,6 +436,8 @@ class Ext4Image(DiskImage):
 
         self.stack.enter_context(mock.patch("finnos_installer.engine.setup.mounted", mounted))
         self.stack.enter_context(mock.patch("finnos_installer.engine.recovery.build", build))
+        # Like the recovery system, a container has no udev that makes the names in /dev/mapper.
+        self.stack.enter_context(mock.patch.dict(tools.ENVIRONMENT, DM_DISABLE_UDEV="1"))
         self.firmware.entries["0003"] = "Boot0003* Other"
         self.firmware.order, self.firmware.next = "0003,0000", "0003"
 
