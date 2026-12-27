@@ -355,6 +355,23 @@ class BtrfsImage(DiskImage):
         self.engine.undo()
         self.assert_undone()
 
+    def test_deleted_partition_that_udev_brings_back(self):
+        """udev still reads the older table when the kernel has already forgotten the partition."""
+        self.prepare(True, 120 * GIB)
+        real, back = disks._sfdisk, []
+
+        def late(disk, *options, **settings):
+            if "--delete" in options:
+                # It fails if the real udev was faster.
+                tools.run("partx", "--add", "--nr", options[-1], self.loop, allowed=(0, 1))
+                back.append(options[-1])
+            real(disk, *options, **settings)
+
+        with mock.patch.object(disks, "_sfdisk", late):
+            self.engine.undo()
+        self.assertEqual(len(back), 2)
+        self.assert_undone()
+
     def test_undo_refuses_after_outside_changes(self):
         self.prepare(True, 120 * GIB)
         _, saved = self.setup_partition()

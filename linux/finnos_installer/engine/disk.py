@@ -180,7 +180,9 @@ def _tell_kernel(disk: Disk, *numbers: int) -> bool:
         if kernel_agrees(disk):
             return True
         for number in numbers:
-            run("partx", "--update", "--nr", str(number), disk.path, allowed=(0, 1))
+            # udev can also bring a deleted partition back from the older table. Only --delete removes it.
+            action = "--update" if number in {part.number for part in disk.partitions} else "--delete"
+            run("partx", action, "--nr", str(number), disk.path, allowed=(0, 1))
         time.sleep(0.2)
     return kernel_agrees(disk)
 
