@@ -10,7 +10,9 @@ import contextlib
 import json
 import os
 import re
+import struct
 import time
+import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -186,12 +188,60 @@ def _tell_kernel(disk: Disk, *numbers: int) -> bool:
 def _change(disk: Disk, wanted: Iterable[Partition], number: int, write: Callable[[], None]) -> Disk:
     if read(disk.path) != disk or not _tell_kernel(disk, number):
         raise SetupError(CHANGED)
+    repair(disk)
     write()
     expected = replace(disk, partitions=tuple(sorted(wanted, key=lambda part: part.offset)))
     found = read(disk.path)
     if found != expected or not _tell_kernel(found, number):
         raise SetupError("The partition table is not what setup expected after a change.")
     return found
+
+
+def _copies(file: int, disk: Disk) -> list[tuple[bytes, bytes] | None]:
+    """(header, entries) of the primary and of the backup partition table, or None for a damaged one."""
+    found = []
+    for place in (1, disk.size // disk.sector - 1):
+        header = os.pread(file, disk.sector, place * disk.sector)
+        length, checksum = struct.unpack_from("<II", header, 12)
+        own, _, first, _ = struct.unpack_from("<QQQQ", header, 24)
+        start, count, size, entries_checksum = struct.unpack_from("<QIII", header, 72)
+        plain = header[:16] + bytes(4) + header[20:length]
+        good = header[:8] == b"EFI PART" and 92 <= length <= disk.sector and own == place and zlib.crc32(plain) == checksum
+        # The primary entries end before the first sector that a partition can use.
+        good = good and size == 128 and count * size <= (first - 2) * disk.sector
+        entries = os.pread(file, count * size, start * disk.sector) if good else b""
+        found.append((header[:length], entries) if good and zlib.crc32(entries) == entries_checksum else None)
+    return found
+
+
+def repair(disk: Disk) -> None:
+    """Writes the primary partition table again if a power cut left only the backup.
+
+    sfdisk writes the backup first. Without a good primary table, another power cut then could leave none.
+    """
+    file = os.open(disk.path, os.O_RDWR)
+    try:
+        os.posix_fadvise(file, 0, 0, os.POSIX_FADV_DONTNEED)
+        primary, backup = _copies(file, disk)
+        if primary:
+            return
+        if not backup:
+            raise SetupError("The partition table of this disk is damaged.")
+        header, entries = bytearray(backup[0]), backup[1]
+        struct.pack_into("<QQ", header, 24, 1, disk.size // disk.sector - 1)
+        struct.pack_into("<Q", header, 72, 2)
+        struct.pack_into("<I", header, 16, 0)
+        struct.pack_into("<I", header, 16, zlib.crc32(header))
+        for data, place in ((entries, 2), (bytes(header).ljust(disk.sector, b"\0"), 1)):
+            os.pwrite(file, data, place * disk.sector)
+            os.fsync(file)
+        os.posix_fadvise(file, 0, 0, os.POSIX_FADV_DONTNEED)
+        if not _copies(file, disk)[0]:
+            raise SetupError("The drive did not keep what setup wrote.")
+    finally:
+        os.close(file)
+    if read(disk.path) != disk:
+        raise SetupError(CHANGED)
 
 
 def _sfdisk(disk: Disk, *options: str, text: str | None = None) -> None:
@@ -247,6 +297,7 @@ def replace_table(disk: Disk, part: Partition, size: int, new: list[tuple[Partit
         f'type={added.type}, uuid={added.id}, name="{name}"'
         for added, name in new
     ]
+    repair(disk)
     _sfdisk(disk, disk.path, text="\n".join(changed) + "\n")
     found = read(disk.path)
     wanted = {*others, replace(part, size=size), *[added for added, _ in new]}

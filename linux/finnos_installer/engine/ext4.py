@@ -64,7 +64,8 @@ class Superblock:
 
     @property
     def locked(self) -> bool:
-        return bool(self._number(0x60) & LOCK)
+        """Also true if a power cut left half of the lock or of the unlock. Nothing can mount that either."""
+        return bool(self._number(0x60) & LOCK) or (not self.is_intact and self._flipped().is_intact)
 
     @property
     def was_unmounted(self) -> bool:
@@ -80,7 +81,19 @@ class Superblock:
             and not self._number(0x64) & ~(RO_COMPAT | 0x10000)
         )
 
+    @property
+    def is_intact(self) -> bool:
+        return not self._number(0x64) & METADATA_CSUM or self._number(0x3FC) == crc32c(self.raw[:0x3FC])
+
+    def _flipped(self) -> Superblock:
+        """With the other lock flag and the same checksum. They are in different sectors, so a power cut can separate them."""
+        raw = bytearray(self.raw)
+        struct.pack_into("<I", raw, 0x60, self._number(0x60) ^ LOCK)
+        return Superblock(bytes(raw))
+
     def with_lock(self, locked: bool) -> Superblock:
+        if not self.is_intact and not self._flipped().is_intact:
+            raise SetupError("The ext4 file system has errors. Repair it first.")
         raw = bytearray(self.raw)
         features = self._number(0x60)
         struct.pack_into("<I", raw, 0x60, features | LOCK if locked else features & ~LOCK)

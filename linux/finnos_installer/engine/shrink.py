@@ -398,6 +398,7 @@ class Shrink:
     def partition(self) -> None:
         disk = disks.find(self.plan.disk)
         if set(disk.partitions) == self.plan.layout(after=True):
+            disks.repair(disk)
             self.states.save(phase=PARTITIONED, attempts=1)
             return
         disk, device = self.find()

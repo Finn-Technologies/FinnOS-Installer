@@ -636,6 +636,88 @@ class Ext4Image(DiskImage):
         with mock.patch.object(owner, name, replacement):
             yield calls
 
+    @contextlib.contextmanager
+    def torn_at(self, number, sector):
+        """A power cut that leaves only one of the two sectors of a superblock write on the drive."""
+        calls = []
+
+        def write(device, superblock):
+            calls.append(device)
+            if len(calls) <= number:
+                return real(device, superblock)
+            with open(device, "r+b", buffering=0) as file:
+                file.seek(ext4.SUPERBLOCK + sector * 512)
+                file.write(superblock.raw[sector * 512 : (sector + 1) * 512])
+                os.fsync(file.fileno())
+            raise Killed
+
+        real = ext4.write
+        with mock.patch.object(ext4, "write", write), self.assertRaises(Killed):
+            yield
+
+    def assert_half_written(self):
+        found = ext4.read(self.part(5))
+        self.assertFalse(found.is_intact)
+        self.assertTrue(found.locked)
+        self.assertFalse(ext4.is_clean(self.part(5)))
+
+    def test_half_written_superblock(self):
+        for sector in (0, 1):
+            for place in ("lock", "unlock", "check", "fail"):
+                with self.subTest(place=place, sector=sector):
+                    self.firmware.next = "0003"
+                    self.prepare(True, 120 * GIB)
+                    with self.stopped():
+                        self.start_setup()
+                        if place in ("check", "fail"):
+                            # Stops after the whole lock. The second start first removes the lock of the first one.
+                            for number in (1, 2) if place == "fail" else (1,):
+                                with self.stop_at("finnos_installer.engine.ext4.write", number, False):
+                                    with self.assertRaises(Killed):
+                                        self.start_setup()
+                                snapshot.clean_up()
+                            with self.torn_at(0, sector):
+                                self.start_setup()
+                        else:
+                            # The first write of a start goes to the snapshot, then come the lock and the unlock.
+                            with self.torn_at(2 if place == "unlock" else 1, sector):
+                                self.start_setup()
+                            snapshot.clean_up()
+                        self.assert_half_written()
+                        state = self.shrink_all()
+                    # Two starts were stopped before the commit in the last two places, so setup gives up.
+                    ready = place in ("lock", "unlock")
+                    self.assertEqual(state.phase, shrink.READY if ready else shrink.FAILED, state.message)
+                    self.assertFalse(ext4.read(self.part(5)).locked)
+                    self.assertTrue(ext4.is_clean(self.part(5)))
+                    self.assertEqual(self.firmware.order, "0003,0000")
+                    self.assert_files_unchanged()
+                self.engine.undo()
+                self.assert_undone()
+
+    def test_damaged_primary_partition_table(self):
+        """Only the backup is left after a power cut, and the next change writes the backup first."""
+        self.prepare(True, 120 * GIB)
+        with self.stopped():
+            self.assertEqual(self.shrink_all().phase, shrink.READY)
+        for place in (512, 1024):
+            with self.subTest(place=place):
+                before = disks.read(self.loop)
+                with open(self.loop, "r+b", buffering=0) as file:
+                    file.seek(place)
+                    data = file.read(512)
+                    file.seek(place)
+                    file.write(bytes(512))
+                    os.fsync(file.fileno())
+                self.assertEqual(disks.read(self.loop), before)
+                disks.repair(before)
+                with open(self.loop, "rb", buffering=0) as file:
+                    file.seek(place)
+                    self.assertEqual(file.read(512), data)
+                self.assertEqual(disks.read(self.loop), before)
+        self.engine.undo()
+        self.assert_undone()
+
     def test_stopped_at_every_write(self):
         engine = "finnos_installer.engine"
         counts = {

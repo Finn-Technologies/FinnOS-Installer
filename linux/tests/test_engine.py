@@ -2,6 +2,7 @@ import hashlib
 import http.server
 import os
 import re
+import struct
 import tempfile
 import threading
 import time
@@ -11,7 +12,7 @@ from unittest import mock
 
 from finnos_installer import download, release
 from finnos_installer.engine import disk as disks
-from finnos_installer.engine import filesystems, firmware, handoff, shrink
+from finnos_installer.engine import ext4, filesystems, firmware, handoff, shrink
 from finnos_installer.engine.disk import Disk, Partition
 from finnos_installer.engine.setup import OUTSIDE, Engine, Saved, Store
 from finnos_installer.model import GIB, MIB, SETUP_SIZE, Cancelled, SetupError
@@ -210,6 +211,47 @@ class FileSystems(unittest.TestCase):
             ):
                 filesystems.Ext4("/dev/sda1").resize(end)
                 self.assertEqual(run.called, grows)
+
+
+class HalfWritten(unittest.TestCase):
+    """The superblock is in two sectors, and a power cut can leave only one of them on the drive."""
+
+    def setUp(self):
+        raw = bytearray(1024)
+        for place, value in ((0x4, 1000), (0x60, 0x2C2), (0x64, 0x46B)):
+            struct.pack_into("<I", raw, place, value)
+        struct.pack_into("<H", raw, 0x38, ext4.MAGIC)
+        struct.pack_into("<I", raw, 0x3FC, ext4.crc32c(bytes(raw[:0x3FC])))
+        self.good = ext4.Superblock(bytes(raw))
+        self.locked = self.good.with_lock(True)
+
+    def test_every_half_is_locked_and_gives_the_good_one_back(self):
+        for before, after in ((self.good, self.locked), (self.locked, self.good)):
+            for half in (after.raw[:512] + before.raw[512:], before.raw[:512] + after.raw[512:]):
+                found = ext4.Superblock(half)
+                self.assertFalse(found.is_intact)
+                self.assertTrue(found.locked)
+                self.assertEqual(found.with_lock(False), self.good)
+                self.assertEqual(found.with_lock(True), self.locked)
+        self.assertFalse(self.good.locked)
+
+    def test_other_wrong_checksums_are_not_repaired(self):
+        for start in (self.good, self.locked):
+            raw = bytearray(start.raw)
+            raw[0x78] ^= 1
+            found = ext4.Superblock(bytes(raw))
+            self.assertEqual(found.locked, start is self.locked)
+            for locked in (True, False):
+                with self.assertRaises(SetupError):
+                    found.with_lock(locked)
+
+    def test_without_checksums(self):
+        raw = bytearray(self.good.raw)
+        struct.pack_into("<I", raw, 0x64, 0x6B)
+        plain = ext4.Superblock(bytes(raw))
+        self.assertFalse(plain.locked)
+        self.assertEqual(plain.with_lock(True).with_lock(False), plain)
+        self.assertEqual(plain.with_lock(True).raw[512:], plain.raw[512:])
 
 
 class Stuck(unittest.TestCase):
