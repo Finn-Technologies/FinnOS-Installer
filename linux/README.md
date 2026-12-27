@@ -63,6 +63,19 @@ Some things cannot be made safe. Have a backup, because these can cost data or l
 - A drive that fails during the shrink.
 - A drive that reports data as saved when it is not, and then loses power.
 - Firmware that loses its startup entries while the changes are copied. Linux then cannot start, and setup does not start by itself. Start `EFI/finnos-setup/shrink.efi` on the EFI system partition from the firmware or a UEFI shell, and it finishes the copy.
+- A drive with 512-byte sectors that loses power while the kernel writes the ext4 superblock. That can happen each time any Linux mounts ext4, and setup mounts it once for writing before it changes anything. `e2fsck` then has to use a backup superblock, and setup does not do that by itself.
+
+#### If the check after the copy keeps failing
+
+The screen says `Setup has a problem: The copied file system did not pass its check.` and `It tries again in 60 seconds.` The PC then restarts and setup repeats the copy and the check, without a limit. Linux cannot start until the check passes. The usual cause is a drive that does not return what was written to it.
+
+1. Let setup try two or three times. If the message stays, switch the PC off while it waits.
+2. Start a live system from a USB stick. It needs e2fsprogs 1.47 or newer; `e2fsck -V` shows the version.
+3. Copy the whole drive to another one before you change anything, for example with `ddrescue`. Do the next steps on the copy if the drive reports errors.
+4. Run `sudo e2fsck -f -b 32768 -B 4096 /dev/PARTITION` with the ext4 partition of Linux. It uses a backup superblock, repairs the file system and makes it possible to mount it again. Check your files, or copy them off.
+5. Start the PC without the USB stick. Setup sees that ext4 can be used again, checks it and continues. If it finds errors, it stops and starts Linux.
+
+Do this only for that message. With any other message the copy may not be complete, and `e2fsck` would then damage the file system. Copy the whole drive to a healthy one of exactly the same size, replace the drive with the copy, and start the PC. Setup then continues on the copy.
 
 ## Code
 

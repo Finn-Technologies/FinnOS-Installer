@@ -328,10 +328,14 @@ class Shrink:
         self.screen(f"Checking {self.plan.system}")
         _, device = self.check()
         size = self.plan.system_size
-        with mounted(device, write=True, kind="ext4") as root:
-            (root / RESERVED).unlink(missing_ok=True)
-        if not ext4.is_clean(device):
-            raise SetupError(f"The ext4 file system of {self.plan.system} has errors. Repair it first.")
+        # The kernel writes the superblock for every writable mount, and a power cut can tear that too.
+        with mounted(device, "noload", kind="ext4") as root:
+            left = (root / RESERVED).exists()
+        if left:
+            with mounted(device, write=True, kind="ext4") as root:
+                (root / RESERVED).unlink()
+            if not ext4.is_clean(device):
+                raise SetupError(f"The ext4 file system of {self.plan.system} has errors. Repair it first.")
         need = store_size(ext4.usage(device), ext4.read(device).inodes_in_use, size)
         if ext4.minimum(device) + need > size:
             raise SetupError(f"{self.plan.system} does not have enough free space for the shrink.")
@@ -408,10 +412,6 @@ class Shrink:
             self.states.save(phase=PROVEN)
             return
         self.check()
-        with mounted(device, write=True, kind="ext4") as root:
-            (root / RESERVED).unlink(missing_ok=True)
-        if ext4.read(device).size > self.plan.system_size or not ext4.is_clean(device):
-            raise SetupError(f"The ext4 file system of {self.plan.system} has errors. Repair it first.")
         self.screen("Creating the FinnOS partition")
         new = [(self.plan.setup, "FinnOS Setup"), (self.plan.root, "FinnOS")]
         disks.replace_table(disk, self.plan.before, self.plan.system_size, new)
@@ -448,9 +448,6 @@ class Shrink:
             found = ext4.read(device)
             if found.locked:
                 ext4.write(device, found.with_lock(False))
-            if ext4.read(device).was_unmounted:
-                with mounted(device, write=True, kind="ext4") as root:
-                    (root / RESERVED).unlink(missing_ok=True)
         # The order comes first. A saved failure without it would start setup again.
         self.restore()
         self.states.save(phase=FAILED, message=message)

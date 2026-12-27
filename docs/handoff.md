@@ -153,8 +153,11 @@ It then adds a `FinnOS Setup` entry for `shrink.efi`, sets `BootNext` and lets t
 | `failed` | Nothing. `BootOrder` and `BootNext` are restored first, and the app shows the reason. | Linux starts |
 
 - **Commit:** the snapshot is flushed. Then ext4 gets a feature bit that no program knows, so nothing can mount it, and that is flushed. Then `committed` is saved. If ext4 is locked without that phase, setup removes the lock, because nothing else has changed.
+- **Half a lock:** the feature bit and the checksum of the superblock are in different 512-byte sectors, so a power cut can leave only one of them. Nothing can mount ext4 then. Setup treats a wrong checksum that is right with the other value of the bit as locked. It does not repair any other wrong checksum.
 - **Lock during the copy:** the snapshot holds a locked superblock too. So ext4 stays locked in whatever order the kernel copies. The good first block is in the state file, and is written after `e2fsck` has checked the copy together with it.
 - **Changes:** before the commit, setup checks that the snapshot is valid and has room, that no change belongs to the reserved file, and that the file has not moved.
+- **Partition table:** `sfdisk` writes the backup table first, then the primary one. If a power cut leaves only the backup, setup and the app write the primary one again before the next change.
+- **Reserved file:** `/.finnos-setup-space` stays until Finish or Undo, because each time setup mounts ext4 for writing the kernel writes its superblock.
 - **No progress:** if the copy stands still for ten minutes, setup restarts the PC and continues.
 - **Attempts:** every phase except `committed` starts at most twice. After that setup restores the order and starts Linux.
 

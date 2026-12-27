@@ -695,6 +695,28 @@ class Ext4Image(DiskImage):
                 self.engine.undo()
                 self.assert_undone()
 
+    def test_repaired_by_hand_after_the_copy(self):
+        """What the README tells the user to do if the check after the copy keeps failing."""
+        self.prepare(True, 120 * GIB)
+        with self.stopped():
+            self.start_setup()
+            with self.stop_at("finnos_installer.engine.snapshot.merge", 0, False), self.assertRaises(Killed):
+                self.start_setup()
+            snapshot.clean_up()
+            for _ in range(shrink.ATTEMPTS + 1):
+                with mock.patch.object(ext4, "is_clean", return_value=False):
+                    with self.assertRaisesRegex(SetupError, "did not pass its check"):
+                        self.start_setup()
+                snapshot.clean_up()
+                self.assertTrue(ext4.read(self.part(5)).locked)
+            subprocess.run(["e2fsck", "-fy", "-b", "32768", "-B", "4096", self.part(5)], stdout=subprocess.DEVNULL)
+            self.assertFalse(ext4.read(self.part(5)).locked)
+            state = self.shrink_all()
+            self.assertEqual(state.phase, shrink.READY, state.message)
+        self.assert_shrunk()
+        self.engine.undo()
+        self.assert_undone()
+
     def test_damaged_primary_partition_table(self):
         """Only the backup is left after a power cut, and the next change writes the backup first."""
         self.prepare(True, 120 * GIB)
