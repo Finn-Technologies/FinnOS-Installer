@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from .model import (
     GIB,
@@ -34,6 +35,9 @@ PAGES = [
     "several",
     "no-space",
     "review",
+    "offline-space",
+    "offline-review",
+    "offline-restart",
     "download",
     "disk",
     "stopped",
@@ -46,6 +50,7 @@ PAGES = [
 
 STATES = {
     "restart": Situation(State.RESTART, ""),
+    "offline-restart": Situation(State.RESTART, "", offline=True),
     "installed": Situation(State.INSTALLED, "", log="/tmp/finnos-preview-install.log"),
     "failed": Situation(
         State.FAILED,
@@ -97,14 +102,15 @@ def report(system: str, page: str) -> Report:
             "root",
             True,
             Limits(MINIMUM_FINNOS, 0, 0),
-            problem=f"{system} uses the ext4 file system, which cannot shrink while {system} runs.",
+            problem=f"{system} uses the XFS file system, which cannot shrink.",
         )
     else:
         unused = 612 * GIB if area is None else 264 * GIB
-        shrink = Source("root", True, limits_for(unused - SYSTEM_RESERVE), unused, "Btrfs")
+        offline = page.startswith("offline")
+        shrink = Source("root", True, limits_for(unused - SYSTEM_RESERVE), unused, "ext4" if offline else "Btrfs", offline=offline)
     advice = (
-        f"Start this PC from another system, such as a live image of {system}, and use GParted to shrink the {system} "
-        "partition. Leave at least 24 GB unallocated, start this app again and FinnOS can use that space."
+        "FinnOS can use unallocated space on this disk. Delete or shrink a partition you do not need with a disk tool, "
+        "leave at least 24 GB unallocated, then check again."
     )
     sources = [shrink, area] if area else [shrink]
     return Report(system, _checks(system, page != "not-ready"), "Example NVMe SSD 1 TB", disk, parts, sources, advice)
@@ -121,7 +127,7 @@ class PreviewBackend:
             if self.state.log:
                 with open(self.state.log, "w", encoding="utf-8") as file:
                     file.write("This is a preview. No setup ran on this PC.\n")
-            self.state = Situation(self.state.state, system, self.state.message, self.state.log)
+            self.state = replace(self.state, system=system)
 
     def situation(self) -> Situation:
         if self.page == "checking":
@@ -157,7 +163,7 @@ class PreviewBackend:
                 time.sleep(3600)
             if not hold:
                 time.sleep(1)
-        self.state = Situation(State.RESTART, self.system)
+        self.state = Situation(State.RESTART, self.system, offline=choice.source.offline and choice.shrinks_by > 0)
 
     def restart(self) -> None:
         raise SetupError("This is a preview, so the PC does not restart.")
@@ -180,6 +186,8 @@ def open_page(flow, page: str) -> None:
         "several": ["choose_space"],
         "no-space": ["choose_space"],
         "review": ["choose_space", "review"],
+        "offline-space": ["choose_space"],
+        "offline-review": ["choose_space", "review"],
         "download": ["choose_space", "review", "prepare"],
         "disk": ["choose_space", "review", "prepare"],
         "stopped": ["choose_space", "review", "prepare"],

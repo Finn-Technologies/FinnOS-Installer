@@ -98,7 +98,13 @@ If the disk holds other systems, show each as its own neutral part with its name
 - **Startup**: A menu lets you choose FinnOS or {System} each time the PC starts. FinnOS starts after 10 seconds.
 - One row for each other setting the app changes. On Windows, **Fast Startup**: Turned off in Windows, so both systems can safely share the disk.
 
-**Before you continue** has a warning: **Back up your files first** Setup keeps {System} and your files, but a power cut or a failing drive during a disk change can still cause data loss.
+If {System} shrinks during the restart, which only happens with ext4 on Linux, there is one more row:
+
+- **During the restart**: The PC restarts more than once and makes {System} smaller before it installs FinnOS. {System} cannot start until that is done.
+
+The warning is then **Back up your files and keep the PC plugged in** Setup keeps {System} and your files, and continues by itself after a power cut. A failing drive can still cause data loss.
+
+**Before you continue** otherwise has a warning: **Back up your files first** Setup keeps {System} and your files, but a power cut or a failing drive during a disk change can still cause data loss.
 
 The footer has a **My important files are backed up** checkbox at the left. **Prepare FinnOS** is off until it is checked.
 
@@ -111,6 +117,8 @@ The footer has a **My important files are backed up** checkbox at the left. **Pr
 3. Create the FinnOS partition
 4. Copy setup files
 5. Prepare the restart
+
+Steps 2 and 3 are left out if {System} shrinks during the restart.
 
 The line below the title is "Nothing on the disk layout changes until the download is verified." during the first step and "Keep the PC on. This can take several minutes." afterwards. The bar runs without a value when a step cannot report one.
 
@@ -131,6 +139,7 @@ A large icon, a title, a line of text, and the buttons.
 | Interrupted | Caution | **Setup was interrupted** Undo removes what was prepared and gives the space back to {System}. Then you can start again. | **Undo** |
 | Finished | Success | **All done** Restart whenever you want to try FinnOS. | None |
 
+- If {System} still has to shrink, the text for Restart is: Save your work, plug the PC in, then restart. The PC restarts more than once. It makes {System} smaller, then installs FinnOS by itself. {System} cannot start until it is smaller.
 - Failed adds a **Setup stopped** message with the reason setup gave.
 - Installed adds a **Check your other systems** warning if setup reported one.
 - An **Installation log** row, "Details of what FinnOS setup did", opens the log if there is one.
@@ -174,6 +183,6 @@ On Apple silicon:
 6. Read the partition table back after the changes and compare it with the plan. All other partitions must have the same GUID, type, position and size.
 7. Undo removes a partition only if its GUID, type, position and size match what the app created.
 8. Never undo a FinnOS that may work without asking.
-9. Start setup once with `BootNext`. The usual startup order stays until FinnOS is installed.
+9. Start setup once with `BootNext`. The usual startup order stays until FinnOS is installed. The only exception is the ext4 shrink, which is first in `BootOrder` until it is done, because Linux cannot start halfway. Every way out [restores the exact order](handoff.md#startup-order).
 10. Setup backs up and verifies the boot files and startup entries of all other systems, and makes their partitions read-only while it runs.
 11. Test disk changes only in disposable virtual machines or disk images.

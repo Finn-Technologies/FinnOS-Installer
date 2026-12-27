@@ -34,6 +34,8 @@ from .tools import mount_points, mounted, mounts, run
 MINIMUM_MEMORY = 3584 * MIB
 LIVE_MEMORY = 1700 * MIB
 MINIMUM_ESP_SPACE = 10 * MIB
+# The system that shrinks ext4 starts from the boot partition, see recovery.py.
+SHRINK_ESP_SPACE = 45 * MIB + MINIMUM_ESP_SPACE
 # The download and the copy setup checks can both be on the drive that shrinks, and other programs keep writing.
 PENDING = 2 * release.SIZE + GIB
 
@@ -280,8 +282,29 @@ def check(machine: Machine, pending: int = PENDING) -> tuple[Report, Found | Non
     )
 
 
-def file_system(found: Found) -> filesystems.Btrfs | None:
-    return filesystems.Btrfs(found.root) if found.kind == "btrfs" else None
+def file_system(found: Found) -> filesystems.Btrfs | filesystems.Ext4 | None:
+    if found.kind == "btrfs":
+        return filesystems.Btrfs(found.root)
+    return filesystems.Ext4(found.disk.device(found.system)) if found.kind == "ext4" else None
+
+
+def esp_space(disk: Disk) -> int:
+    with mounted(disk.device(find_esp(disk))) as root:
+        space = os.statvfs(root)
+        return space.f_bavail * space.f_frsize
+
+
+def _offline_problem(found: Found, system: str) -> str:
+    try:
+        free = esp_space(found.disk)
+    except SetupError as error:
+        return str(error)
+    if free >= SHRINK_ESP_SPACE:
+        return ""
+    return (
+        f"Making {system} smaller needs {text_size(SHRINK_ESP_SPACE)} of free space on the boot partition, "
+        f"and only {text_size(free)} is free."
+    )
 
 
 def find_sources(found: Found, system: str, pending: int) -> list[Source]:
@@ -289,14 +312,20 @@ def find_sources(found: Found, system: str, pending: int) -> list[Source]:
     problem = filesystems.reason(found.kind, system)
     shrinker = file_system(found)
     if shrinker:
-        problem = shrinker.problem(system)
+        problem = shrinker.problem(system) or ("" if shrinker.online else _offline_problem(found, system))
     if problem:
         shrink = Source(found.system.id, True, Limits(MINIMUM_FINNOS, 0, 0), problem=problem)
     else:
         extra = disks.space_after(disk, found.system)
-        free = shrinker.free
-        limits = limits_for(max(0, free - SYSTEM_RESERVE - pending) + extra)
-        shrink = Source(found.system.id, True, limits, free, shrinker.name, extra=extra)
+        if shrinker.online:
+            free = shrinker.free
+            room = max(0, free - SYSTEM_RESERVE - pending)
+        else:
+            space = os.statvfs(found.root)
+            free = space.f_bavail * space.f_frsize
+            room = shrinker.releases(pending, SYSTEM_RESERVE)
+        limits = limits_for(room + extra)
+        shrink = Source(found.system.id, True, limits, free, shrinker.name, extra=extra, offline=not shrinker.online)
         if not limits.possible:
             shrink = Source(
                 found.system.id,
@@ -307,13 +336,15 @@ def find_sources(found: Found, system: str, pending: int) -> list[Source]:
                 f"FinnOS needs {text_size(MINIMUM_FINNOS)}. {system} can only release {text_size(limits.maximum)}. "
                 "Free up space, then try again.",
                 extra,
+                not shrinker.online,
             )
     return [shrink, *(Source(f"free-{area.offset}", False, limits_for(area.size)) for area in disk.areas if area.size >= GIB)]
 
 
 def advice(found: Found, system: str, sources: list[Source]) -> str:
     need = text_size(MINIMUM_FINNOS + SETUP_SIZE + GIB)
-    if found.kind == "btrfs" and not filesystems.Btrfs(found.root).problem(system):
+    # Only a source without room names its file system and has a problem.
+    if sources[0].filesystem:
         return f"Free up space on {system}, then check again. Or leave at least {need} of this disk unallocated for FinnOS."
     if found.kind.startswith("ext"):
         return (

@@ -133,7 +133,7 @@ class Flow:
         self.step = Step.DOWNLOAD
         self.cancel_download = threading.Event()
         self.busy = False
-        self._show("progress", content.progress_view(self.system, self.step))
+        self._show("progress", self._progress_view())
         self.window.show_fraction(0)
         cancel = self.cancel_download
 
@@ -150,7 +150,7 @@ class Flow:
 
         def failed(text: str) -> None:
             self.busy = False
-            self._show("progress", content.progress_view(self.system, self.step, text))
+            self._show("progress", self._progress_view(text))
 
         def cancelled() -> None:
             self.busy = False
@@ -161,11 +161,15 @@ class Flow:
 
         self._run(work, done, failed, cancelled)
 
+    def _progress_view(self, problem: str = "") -> content.ProgressView:
+        offline = self.choice.source.offline and self.choice.shrinks_by > 0
+        return content.progress_view(self.system, self.step, problem, offline)
+
     def _progress(self, step: Step, fraction: float | None) -> None:
         if step is not self.step:
             self.step = step
             self.busy = step is not Step.DOWNLOAD
-            self._show("progress", content.progress_view(self.system, step))
+            self._show("progress", self._progress_view())
         self.window.show_fraction(fraction)
 
     def cancel(self) -> None:
@@ -176,7 +180,7 @@ class Flow:
         if self.busy:
             return False
         if self.page == "progress" and not self._closing:
-            view = content.progress_view(self.system, self.step)
+            view = self._progress_view()
             if view.can_cancel and self._running:
                 self._closing = True
                 self.cancel_download.set()
