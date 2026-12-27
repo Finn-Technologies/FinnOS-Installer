@@ -103,7 +103,7 @@ class Ext4:
         """Only grows, which ext4 can do while its system runs."""
         if size < self.size:
             raise SetupError("The ext4 file system is larger than its partition should be.")
-        if size - self.size < MIB:
+        if size - self.size < ext4.read(self.device).block_size:
             return
         run("resize2fs", self.device, f"{size // 1024}K")
         # resize2fs leaves out a last piece that is too small to use.

@@ -199,6 +199,18 @@ class FileSystems(unittest.TestCase):
         with mock.patch("finnos_installer.engine.filesystems.run", return_value=self.SHOW.format("2 FS bytes used 1")):
             self.assertIn("more than one drive", shrinker.problem("Fedora"))
 
+    def test_ext4_grows_to_the_last_block(self):
+        # A power cut can stop the growth of a mounted ext4 less than 1 MiB before the end.
+        end = 64 * GIB + 3584
+        for size, grows in ((64 * GIB - 4096, True), (64 * GIB, False)):
+            found = mock.Mock(size=size, block_size=4096)
+            with (
+                mock.patch("finnos_installer.engine.filesystems.ext4.read", return_value=found),
+                mock.patch("finnos_installer.engine.filesystems.run") as run,
+            ):
+                filesystems.Ext4("/dev/sda1").resize(end)
+                self.assertEqual(run.called, grows)
+
 
 class Stuck(unittest.TestCase):
     def test_restarts_without_progress(self):
